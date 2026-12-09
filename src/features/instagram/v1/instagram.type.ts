@@ -7,6 +7,7 @@ import {
   instagramApiReplySchema,
   instagramAuthorizeResponseSchema,
   instagramCallbackQuerySchema,
+  instagramCommentAuthorRecordSchema,
   instagramCommentParamPayloadSchema,
   instagramCommentResponseSchema,
   instagramConnectionItemResponseSchema,
@@ -64,6 +65,7 @@ export type TInstagramReplyResponse = z.infer<typeof instagramReplyResponseSchem
 export type TInstagramCommentResponse = z.infer<typeof instagramCommentResponseSchema>
 export type TInstagramMediaDetailResponse = z.infer<typeof instagramMediaDetailResponseSchema>
 export type TInstagramCreatedReplyResponse = z.infer<typeof instagramCreatedReplyResponseSchema>
+export type TInstagramCommentAuthorRecord = z.infer<typeof instagramCommentAuthorRecordSchema>
 export type TInstagramConversationParamPayload = z.infer<typeof instagramConversationParamPayloadSchema>
 export type TInstagramSendMessagePayload = z.infer<typeof instagramSendMessagePayloadSchema>
 export type TInstagramMessagingEvent = z.infer<typeof instagramMessagingEventSchema>
@@ -105,4 +107,16 @@ export interface IInstagramCommentEvent {
 export interface IInstagramMessageEvent {
   igUserId: string
   igsid: string
+}
+
+export interface IInstagramCommentAuthorContext {
+  igUserId: string
+  ownUsername: string
+  knownUsernames: Map<string, string>
+  cachedAuthors: Map<string, TInstagramCommentAuthorRecord>
+}
+
+export interface IInstagramResolvedAuthor {
+  username: string
+  isOwn: boolean
 }

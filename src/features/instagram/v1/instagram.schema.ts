@@ -170,11 +170,18 @@ export const instagramApiMediaListSchema = z.object({
   paging: instagramPagingSchema,
 })
 
+export const instagramApiCommentAuthorSchema = z.object({
+  id: z.union([z.string(), z.number()]).transform(String).optional(),
+  username: z.string().optional(),
+})
+
 export const instagramApiReplySchema = z.object({
   id: z.string(),
   text: z.string().optional(),
   timestamp: z.string().optional(),
   username: z.string().optional(),
+  from: instagramApiCommentAuthorSchema.optional(),
+  parent_id: z.string().optional(),
   like_count: z.number().optional(),
   hidden: z.boolean().optional(),
 })
@@ -195,7 +202,16 @@ export const instagramApiCreatedSchema = z.object({
 export const instagramCommentWebhookValueSchema = z.object({
   id: z.string(),
   parent_id: z.string().optional(),
+  from: instagramApiCommentAuthorSchema.optional(),
   media: z.object({ id: z.string() }).optional(),
+})
+
+export const instagramCommentAuthorRecordSchema = z.object({
+  comment_id: z.string().min(1),
+  ig_user_id: z.string().min(1),
+  from_id: z.string().nullable().default(null),
+  username: z.string().min(1),
+  created_at: z.string(),
 })
 
 export const instagramMediaResponseSchema = z.object({

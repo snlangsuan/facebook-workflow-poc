@@ -132,6 +132,14 @@ export const instagramController = {
         { matchedSecret: signature.matchedSecret, ...instagramService.summarizeWebhook(payload) },
         '📥 [INSTAGRAM] webhook received',
       )
+      try {
+        await instagramService.rememberCommentAuthors(payload)
+      } catch (error) {
+        logger.error(
+          { errorName: error instanceof Error ? error.name : 'unknown' },
+          '❌ [INSTAGRAM] could not store a comment author',
+        )
+      }
       for (const event of instagramService.extractCommentEvents(payload)) {
         sseBroker.broadcast(COMMENT_EVENT, event, event.igUserId)
       }

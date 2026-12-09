@@ -3,6 +3,7 @@ import crypto from 'node:crypto'
 import { rtdb } from '#/common/libs/firebase.lib'
 import { logger } from '#/common/libs/logger.lib'
 import {
+  instagramCommentAuthorRecordSchema,
   instagramConnectionRecordSchema,
   instagramConversationRecordSchema,
   instagramMessageRecordSchema,
@@ -10,6 +11,7 @@ import {
 } from '#/features/instagram/v1/instagram.schema'
 
 import type {
+  TInstagramCommentAuthorRecord,
   TInstagramConnectionRecord,
   TInstagramConversationRecord,
   TInstagramMessageRecord,
@@ -20,6 +22,7 @@ const STATE_ROOT = 'instagram_oauth_states'
 const CONNECTION_ROOT = 'instagram_connections'
 const CONVERSATION_ROOT = 'instagram_conversations'
 const MESSAGE_ROOT = 'instagram_messages'
+const COMMENT_AUTHOR_ROOT = 'instagram_comment_authors'
 
 function messageKey(mid: string): string {
   return crypto.createHash('sha256').update(mid).digest('hex')
@@ -132,8 +135,20 @@ export const instagramRepository = {
     await rtdb.ref(`${MESSAGE_ROOT}/${record.ig_user_id}/${record.igsid}/${messageKey(record.mid)}`).set(record)
   },
 
-  async deleteInbox(igUserId: string): Promise<void> {
+  async getCommentAuthor(igUserId: string, commentId: string): Promise<TInstagramCommentAuthorRecord | null> {
+    const parsed = instagramCommentAuthorRecordSchema.safeParse(
+      await readValue(`${COMMENT_AUTHOR_ROOT}/${igUserId}/${commentId}`),
+    )
+    return parsed.success ? parsed.data : null
+  },
+
+  async saveCommentAuthor(record: TInstagramCommentAuthorRecord): Promise<void> {
+    await rtdb.ref(`${COMMENT_AUTHOR_ROOT}/${record.ig_user_id}/${record.comment_id}`).set(record)
+  },
+
+  async deleteAccountData(igUserId: string): Promise<void> {
     await rtdb.ref(`${CONVERSATION_ROOT}/${igUserId}`).remove()
     await rtdb.ref(`${MESSAGE_ROOT}/${igUserId}`).remove()
+    await rtdb.ref(`${COMMENT_AUTHOR_ROOT}/${igUserId}`).remove()
   },
 }
