@@ -225,6 +225,12 @@
       <div class="flex-1 p-3 flex flex-col gap-1.5 overflow-y-auto">
         <p class="px-2 pb-1 text-[11px] font-semibold text-slate-500">Pages</p>
         <div class="flex flex-col gap-3" id="pageNav"></div>
+
+        <div class="flex items-center justify-between px-2 pt-4 pb-1">
+          <p class="text-[11px] font-semibold text-slate-500">Instagram</p>
+          <button id="connectInstagramBtn" onclick="connectInstagram()" class="text-[11px] font-medium text-pink-300 hover:text-pink-200 transition-colors">+ Connect</button>
+        </div>
+        <div class="flex flex-col gap-1.5" id="instagramNav"></div>
       </div>
 
       <div class="p-4 border-t border-white/[0.07] flex flex-col gap-3">
@@ -631,6 +637,8 @@
 
     function setupDashboard() {
       renderPageNav();
+      loadInstagramAccounts();
+      handleInstagramRedirectResult();
       if (connectedPage) {
         switchTab(activeTab || 'inbox');
       } else {
@@ -680,6 +688,92 @@
             ${subItem('post', 'Feed', FEED_ICON)}
           </div>`;
       }).join('');
+    }
+
+    let instagramAccounts = [];
+    let instagramRedirectHandled = false;
+
+    function escapeHtml(value) {
+      return String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+    }
+
+    async function loadInstagramAccounts() {
+      try {
+        const res = await apiFetch('/api/v1/instagram/connections');
+        if (!res.ok) throw new Error('Could not load Instagram accounts');
+        const list = await res.json();
+        instagramAccounts = Array.isArray(list) ? list : [];
+      } catch (error) {
+        instagramAccounts = [];
+      }
+      renderInstagramNav();
+    }
+
+    function renderInstagramNav() {
+      const nav = document.getElementById('instagramNav');
+      if (!nav) return;
+      if (instagramAccounts.length === 0) {
+        nav.innerHTML = '<p class="px-2 text-[11px] text-slate-500 leading-relaxed">No Instagram account connected yet.<br>Click <span class="text-pink-300 font-medium">+ Connect</span> and sign in with an Instagram professional account.</p>';
+        return;
+      }
+      nav.innerHTML = instagramAccounts.map((acct) => {
+        const fallback = `https://api.dicebear.com/7.x/identicon/svg?seed=${encodeURIComponent(acct.username)}`;
+        const avatar = acct.profilePictureUrl || fallback;
+        const webhookBadge = acct.subscribed
+          ? '<span title="This account is subscribed to comment and message webhooks" class="text-[9px] font-bold uppercase tracking-wider text-emerald-300">live</span>'
+          : '<span title="Webhook subscription failed. Reconnect the account to retry." class="text-[9px] font-bold uppercase tracking-wider text-amber-300">no webhook</span>';
+        return `
+          <div class="flex items-center gap-2.5 px-3 py-2 rounded-xl group hover:bg-slate-800/30">
+            <img src="${escapeHtml(avatar)}" onerror="this.onerror=null;this.src='${escapeHtml(fallback)}'" class="w-6 h-6 rounded-full object-cover bg-slate-800">
+            <span class="text-xs font-bold truncate flex-1">@${escapeHtml(acct.username)}</span>
+            ${webhookBadge}
+            <button onclick="removeInstagramAccount('${escapeHtml(acct.igUserId)}', event)" title="Disconnect Instagram account"
+              class="opacity-0 group-hover:opacity-100 w-5 h-5 flex items-center justify-center rounded-md text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition-all text-sm leading-none">✕</button>
+          </div>`;
+      }).join('');
+    }
+
+    async function connectInstagram() {
+      const btn = document.getElementById('connectInstagramBtn');
+      btn.disabled = true;
+      try {
+        const res = await apiFetch('/api/v1/instagram/authorize', { method: 'POST' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.url) throw new Error(data.error || 'Could not start Instagram login.');
+        window.location.href = data.url;
+      } catch (error) {
+        btn.disabled = false;
+        showAlertDialog('Instagram Login Failed', error.message);
+      }
+    }
+
+    async function removeInstagramAccount(igUserId, ev) {
+      if (ev) ev.stopPropagation();
+      const acct = instagramAccounts.find((a) => a.igUserId === igUserId);
+      if (!acct) return;
+      const ok = await showConfirmDialog('Disconnect Instagram', `Disconnect @${acct.username}?\nThe app will stop reading its comments and messages.`, 'Disconnect');
+      if (!ok) return;
+      try {
+        const res = await apiFetch(`/api/v1/instagram/connections/${encodeURIComponent(igUserId)}`, { method: 'DELETE' });
+        if (!res.ok) throw new Error('Failed to disconnect the Instagram account.');
+        await loadInstagramAccounts();
+      } catch (error) {
+        showAlertDialog('Disconnect Failed', error.message);
+      }
+    }
+
+    function handleInstagramRedirectResult() {
+      if (instagramRedirectHandled) return;
+      instagramRedirectHandled = true;
+      const params = new URLSearchParams(window.location.search);
+      const result = params.get('instagram');
+      if (!result) return;
+      history.replaceState(null, '', window.location.pathname);
+      if (result === 'connected') {
+        showAlertDialog('Instagram Connected', `@${params.get('username') || 'account'} is now connected.`);
+      } else {
+        showAlertDialog('Instagram Login Failed', params.get('reason') || 'Something went wrong. Please try again.');
+      }
     }
 
     function selectPageTab(pageId, tab) {
