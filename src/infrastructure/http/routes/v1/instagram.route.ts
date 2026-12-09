@@ -5,22 +5,27 @@ import { zValidator } from '#/core/middlewares/validator.middleware'
 import { instagramController } from '#/features/instagram/v1/instagram.controller'
 import {
   deleteInstagramConnectionSpec,
+  getInstagramConversationSpec,
   getInstagramMediaSpec,
   instagramAuthorizeSpec,
   instagramCallbackSpec,
   listInstagramConnectionsSpec,
+  listInstagramConversationsSpec,
   listInstagramMediaSpec,
   receiveInstagramWebhookSpec,
   replyToInstagramCommentSpec,
+  sendInstagramMessageSpec,
   verifyInstagramWebhookSpec,
 } from '#/features/instagram/v1/instagram.openapi'
 import {
   instagramCallbackQuerySchema,
   instagramCommentParamPayloadSchema,
   instagramConnectionParamPayloadSchema,
+  instagramConversationParamPayloadSchema,
   instagramMediaListQuerySchema,
   instagramMediaParamPayloadSchema,
   instagramReplyPayloadSchema,
+  instagramSendMessagePayloadSchema,
   instagramWebhookVerifyQuerySchema,
 } from '#/features/instagram/v1/instagram.schema'
 
@@ -78,4 +83,29 @@ instagramRouter.post(
   zValidator('param', instagramCommentParamPayloadSchema),
   zValidator('json', instagramReplyPayloadSchema),
   instagramController.replyToComment,
+)
+
+instagramRouter.get(
+  '/connections/:igUserId/conversations',
+  listInstagramConversationsSpec,
+  authMiddleware(),
+  zValidator('param', instagramConnectionParamPayloadSchema),
+  instagramController.listConversations,
+)
+
+instagramRouter.get(
+  '/connections/:igUserId/conversations/:igsid',
+  getInstagramConversationSpec,
+  authMiddleware(),
+  zValidator('param', instagramConversationParamPayloadSchema),
+  instagramController.getConversation,
+)
+
+instagramRouter.post(
+  '/connections/:igUserId/conversations/:igsid/messages',
+  sendInstagramMessageSpec,
+  authMiddleware(),
+  zValidator('param', instagramConversationParamPayloadSchema),
+  zValidator('json', instagramSendMessagePayloadSchema),
+  instagramController.sendMessage,
 )

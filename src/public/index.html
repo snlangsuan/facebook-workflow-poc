@@ -697,6 +697,10 @@
     let instagramNextCursor = null;
     let selectedInstagramMediaId = null;
     let instagramDetail = null;
+    let instagramConversations = [];
+    let selectedInstagramIgsid = null;
+    let instagramMediaLoadSeq = 0;
+    let instagramConversationLoadSeq = 0;
 
     function escapeHtml(value) {
       return String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -729,6 +733,7 @@
           : '<span title="Webhook subscription failed. Reconnect the account to retry." class="text-[9px] font-bold uppercase tracking-wider text-amber-300">no webhook</span>';
         const isActive = activeInstagram && activeInstagram.igUserId === acct.igUserId;
         const postsOn = isActive && activeTab === 'ig-posts';
+        const inboxOn = isActive && activeTab === 'ig-inbox';
         return `
           <div class="flex flex-col gap-1 group">
             <div class="flex items-center gap-2.5 px-3 py-2 rounded-xl ${isActive ? 'bg-slate-800/40 border border-pink-500/20' : 'hover:bg-slate-800/30'}">
@@ -741,6 +746,10 @@
             <button data-ig-posts="${escapeHtml(acct.igUserId)}" onclick="selectInstagramPosts('${escapeHtml(acct.igUserId)}')" class="flex items-center gap-2.5 ml-3 pl-4 pr-3 py-2 rounded-lg text-left transition-all border-l ${postsOn ? 'text-pink-300 bg-pink-500/10 border-pink-500/50' : 'text-slate-400 border-slate-800/60 hover:bg-slate-800/30 hover:text-slate-200'}">
               ${FEED_ICON}
               <span class="text-[11px] font-bold tracking-wider uppercase">Posts &amp; comments</span>
+            </button>
+            <button data-ig-inbox="${escapeHtml(acct.igUserId)}" onclick="selectInstagramInbox('${escapeHtml(acct.igUserId)}')" class="flex items-center gap-2.5 ml-3 pl-4 pr-3 py-2 rounded-lg text-left transition-all border-l ${inboxOn ? 'text-pink-300 bg-pink-500/10 border-pink-500/50' : 'text-slate-400 border-slate-800/60 hover:bg-slate-800/30 hover:text-slate-200'}">
+              ${INBOX_ICON}
+              <span class="text-[11px] font-bold tracking-wider uppercase">Direct messages</span>
             </button>
           </div>`;
       }).join('');
@@ -814,8 +823,8 @@
       return withTime ? date.toLocaleString() : date.toLocaleDateString();
     }
 
-    function isInstagramViewOf(igUserId) {
-      return activeTab === 'ig-posts' && activeInstagram && activeInstagram.igUserId === igUserId;
+    function isInstagramViewOf(igUserId, tab = 'ig-posts') {
+      return activeTab === tab && activeInstagram && activeInstagram.igUserId === igUserId;
     }
 
     async function readInstagramError(res, fallback) {
@@ -823,19 +832,21 @@
       return data.error || fallback;
     }
 
-    function selectInstagramPosts(igUserId) {
+    function enterInstagramView(igUserId, tab, title, emptyText) {
       const acct = instagramAccounts.find((a) => a.igUserId === igUserId);
-      if (!acct) return;
+      if (!acct) return null;
       activeInstagram = acct;
-      activeTab = 'ig-posts';
+      activeTab = tab;
       selectedActiveId = null;
       selectedInstagramMediaId = null;
+      selectedInstagramIgsid = null;
       instagramDetail = null;
       instagramMedia = [];
       instagramNextCursor = null;
+      instagramConversations = [];
 
       document.getElementById('emptyWorkspaceState').style.display = 'flex';
-      document.getElementById('emptyStateText').innerText = 'Select a post to read and reply to its comments';
+      document.getElementById('emptyStateText').innerText = emptyText;
       const openDetail = document.getElementById('openDetailContainer');
       if (openDetail) openDetail.remove();
       document.getElementById('addPostBtn').classList.add('hidden');
@@ -844,10 +855,14 @@
         btn.classList.add('hidden');
         btn.classList.remove('inline-flex');
       });
-      document.getElementById('listTitle').innerText = `@${acct.username} · Posts`;
-      document.querySelectorAll(`[data-ig-posts="${igUserId}"] .activity-dot`).forEach((dot) => dot.remove());
+      document.getElementById('listTitle').innerText = `@${acct.username} · ${title}`;
       renderPageNav();
       renderInstagramNav();
+      return acct;
+    }
+
+    function selectInstagramPosts(igUserId) {
+      if (!enterInstagramView(igUserId, 'ig-posts', 'Posts', 'Select a post to read and reply to its comments')) return;
       fetchInstagramMedia(true);
     }
 
@@ -931,6 +946,7 @@
       const igUserId = activeInstagram.igUserId;
       const changed = selectedInstagramMediaId !== mediaId;
       selectedInstagramMediaId = mediaId;
+      const seq = ++instagramMediaLoadSeq;
       if (changed) {
         renderInstagramMediaList();
         document.getElementById('emptyWorkspaceState').style.display = 'none';
@@ -946,7 +962,7 @@
         const res = await apiFetch(`/api/v1/instagram/connections/${encodeURIComponent(igUserId)}/media/${encodeURIComponent(mediaId)}`);
         if (!res.ok) throw new Error(await readInstagramError(res, 'Could not open the post.'));
         const detail = await res.json();
-        if (!isInstagramViewOf(igUserId) || selectedInstagramMediaId !== mediaId) return;
+        if (seq !== instagramMediaLoadSeq || !isInstagramViewOf(igUserId) || selectedInstagramMediaId !== mediaId) return;
         instagramDetail = detail;
         const listed = instagramMedia.find((m) => m.id === mediaId);
         if (listed && listed.commentsCount !== detail.media.commentsCount) {
@@ -955,7 +971,7 @@
         }
         renderInstagramMediaDetail(detail, keepScroll);
       } catch (error) {
-        if (!isInstagramViewOf(igUserId) || selectedInstagramMediaId !== mediaId) return;
+        if (seq !== instagramMediaLoadSeq || !isInstagramViewOf(igUserId) || selectedInstagramMediaId !== mediaId) return;
         if (keepScroll) {
           showAlertDialog('Could Not Refresh Comments', error.message);
           return;
@@ -1157,6 +1173,299 @@
         listed.commentsCount += 1;
         renderInstagramMediaList();
       }
+    }
+
+    function selectInstagramInbox(igUserId) {
+      if (!enterInstagramView(igUserId, 'ig-inbox', 'Direct messages', 'Select a conversation to read and reply')) return;
+      fetchInstagramConversations(true);
+    }
+
+    function conversationLabel(conv) {
+      return conv.username ? `@${conv.username}` : (conv.name || `Instagram user ${conv.igsid.slice(-4)}`);
+    }
+
+    function conversationAvatar(conv) {
+      const fallback = `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(conv.username || conv.igsid)}`;
+      return { src: safeHttpsUrl(conv.profilePic) || fallback, fallback };
+    }
+
+    function replyWindowState(conv) {
+      if (!conv.replyWindowEndsAt) return { open: false, hoursLeft: 0 };
+      const msLeft = new Date(conv.replyWindowEndsAt).getTime() - Date.now();
+      return { open: msLeft > 0, hoursLeft: Math.max(0, Math.ceil(msLeft / 3600000)) };
+    }
+
+    let instagramConversationListSeq = 0;
+
+    async function fetchInstagramConversations(reset) {
+      if (!activeInstagram) return;
+      const igUserId = activeInstagram.igUserId;
+      const seq = ++instagramConversationListSeq;
+      const container = document.getElementById('listContent');
+      if (reset) {
+        container.innerHTML = '<div class="flex justify-center py-8"><span class="spinner"></span></div>';
+      }
+      try {
+        const res = await apiFetch(`/api/v1/instagram/connections/${encodeURIComponent(igUserId)}/conversations`);
+        if (!res.ok) throw new Error(await readInstagramError(res, 'Could not load the conversations.'));
+        const list = await res.json();
+        if (seq !== instagramConversationListSeq || !isInstagramViewOf(igUserId, 'ig-inbox')) return;
+        instagramConversations = Array.isArray(list) ? list : [];
+        renderInstagramConversationList();
+        if (reset && instagramConversations.length > 0 && !selectedInstagramIgsid) {
+          openInstagramConversation(instagramConversations[0].igsid);
+        }
+      } catch (error) {
+        if (!isInstagramViewOf(igUserId, 'ig-inbox')) return;
+        container.innerHTML = `
+          <div class="px-4 py-8 text-center flex flex-col gap-2">
+            <p class="text-sm font-medium text-red-300">Could not load conversations</p>
+            <p class="text-xs text-slate-500 leading-relaxed">${escapeHtml(error.message)}</p>
+            <button onclick="fetchInstagramConversations(true)" class="self-center mt-1 text-xs font-semibold text-pink-300 hover:text-pink-200">Try again</button>
+          </div>`;
+      }
+    }
+
+    function renderInstagramConversationList() {
+      const container = document.getElementById('listContent');
+      if (instagramConversations.length === 0) {
+        container.innerHTML = `
+          <div class="px-4 py-8 text-center flex flex-col gap-2">
+            <p class="text-sm font-medium text-slate-300">Waiting for messages</p>
+            <p class="text-xs text-slate-500 leading-relaxed">Send a direct message to <span class="text-slate-300">@${escapeHtml(activeInstagram.username)}</span> from another Instagram account. It appears here automatically, no refresh needed.</p>
+            <p class="text-xxs text-slate-600 leading-relaxed">Only messages received after the account was connected are shown.</p>
+          </div>`;
+        return;
+      }
+      container.innerHTML = instagramConversations.map((conv) => {
+        const selected = conv.igsid === selectedInstagramIgsid;
+        const avatar = conversationAvatar(conv);
+        const unread = conv.unreadCount > 0
+          ? `<span class="min-w-[18px] h-[18px] px-1 rounded-full bg-pink-500 text-white text-[10px] font-bold flex items-center justify-center">${conv.unreadCount}</span>`
+          : '';
+        const preview = `${conv.lastDirection === 'out' ? 'You: ' : ''}${conv.lastText || ''}`;
+        return `
+          <div data-ig-conv="${escapeHtml(conv.igsid)}" onclick="openInstagramConversation('${escapeHtml(conv.igsid)}')" class="flex items-center gap-3 p-3 border rounded-2xl cursor-pointer transition-all duration-300 ${selected ? 'border-pink-500/50 bg-pink-500/5' : 'border-slate-800/50 bg-slate-900/10 hover:bg-slate-900/20 hover:border-slate-700/60'}">
+            <img src="${escapeHtml(avatar.src)}" onerror="this.onerror=null;this.src='${escapeHtml(avatar.fallback)}'" class="w-9 h-9 rounded-full object-cover bg-slate-800 flex-shrink-0" alt="">
+            <div class="flex-1 min-w-0">
+              <div class="flex justify-between items-center gap-2">
+                <span class="text-xs font-semibold ${conv.unreadCount > 0 ? 'text-white' : 'text-slate-300'} truncate">${escapeHtml(conversationLabel(conv))}</span>
+                <span class="text-[10px] text-slate-500 flex-shrink-0">${formatInstagramTime(conv.lastMessageAt, false)}</span>
+              </div>
+              <div class="flex items-center gap-2 mt-0.5">
+                <p class="text-[11px] ${conv.unreadCount > 0 ? 'text-slate-200' : 'text-slate-500'} truncate flex-1">${escapeHtml(preview)}</p>
+                ${unread}
+              </div>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    async function openInstagramConversation(igsid, keepScroll) {
+      if (!activeInstagram) return;
+      const igUserId = activeInstagram.igUserId;
+      const changed = selectedInstagramIgsid !== igsid;
+      selectedInstagramIgsid = igsid;
+      const seq = ++instagramConversationLoadSeq;
+      if (changed) {
+        renderInstagramConversationList();
+        document.getElementById('emptyWorkspaceState').style.display = 'none';
+        const old = document.getElementById('openDetailContainer');
+        if (old) old.remove();
+        const loading = document.createElement('div');
+        loading.id = 'openDetailContainer';
+        loading.className = 'flex flex-1 items-center justify-center';
+        loading.innerHTML = '<span class="spinner"></span>';
+        document.getElementById('workspaceDetail').appendChild(loading);
+      }
+      try {
+        const res = await apiFetch(`/api/v1/instagram/connections/${encodeURIComponent(igUserId)}/conversations/${encodeURIComponent(igsid)}`);
+        if (!res.ok) throw new Error(await readInstagramError(res, 'Could not open the conversation.'));
+        const detail = await res.json();
+        if (seq !== instagramConversationLoadSeq || !isInstagramViewOf(igUserId, 'ig-inbox') || selectedInstagramIgsid !== igsid) return;
+        const listed = instagramConversations.find((c) => c.igsid === igsid);
+        if (listed) {
+          Object.assign(listed, detail.conversation);
+          renderInstagramConversationList();
+        }
+        renderInstagramConversation(detail, keepScroll);
+      } catch (error) {
+        if (seq !== instagramConversationLoadSeq || !isInstagramViewOf(igUserId, 'ig-inbox') || selectedInstagramIgsid !== igsid) return;
+        if (keepScroll) {
+          showAlertDialog('Could Not Refresh Messages', error.message);
+          return;
+        }
+        const container = document.getElementById('openDetailContainer');
+        if (container) {
+          container.innerHTML = `
+            <div class="px-6 text-center flex flex-col gap-2">
+              <p class="text-sm font-medium text-red-300">Could not open the conversation</p>
+              <p class="text-xs text-slate-500 leading-relaxed">${escapeHtml(error.message)}</p>
+            </div>`;
+        }
+      }
+    }
+
+    function renderInstagramMessage(m) {
+      const out = m.direction === 'out';
+      let body;
+      if (m.deleted) {
+        body = '<span class="italic text-slate-500">Message unsent</span>';
+      } else {
+        const parts = [];
+        m.attachments.forEach((a) => {
+          const url = safeHttpsUrl(a.url);
+          if (url && (a.type === 'image' || a.type === 'sticker' || a.type === 'animated_image')) {
+            parts.push(`<img src="${escapeHtml(url)}" class="max-w-[220px] max-h-[220px] rounded-lg object-cover" alt="">`);
+          } else if (url) {
+            parts.push(`<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" class="underline">${escapeHtml(a.type)} attachment ↗</a>`);
+          } else {
+            parts.push(`<span class="italic opacity-80">${escapeHtml(a.type)} attachment</span>`);
+          }
+        });
+        if (m.text) parts.push(`<span class="whitespace-pre-line break-words select-text">${escapeHtml(m.text)}</span>`);
+        if (m.unsupported && parts.length === 0) parts.push('<span class="italic opacity-80">This message type can only be viewed in the Instagram app</span>');
+        body = parts.join('<br>');
+      }
+      const time = new Date(m.sentAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      return `
+        <div class="flex ${out ? 'justify-end' : 'justify-start'}">
+          <div class="max-w-[75%] flex flex-col ${out ? 'items-end' : 'items-start'} gap-1">
+            <div class="px-4 py-2.5 rounded-2xl text-sm leading-relaxed ${out ? 'bg-pink-600 text-white rounded-br-md' : 'bg-slate-800/70 text-slate-100 rounded-bl-md'}">${body}</div>
+            <span class="text-[10px] text-slate-500">${time}</span>
+          </div>
+        </div>`;
+    }
+
+    function renderInstagramConversation(detail, keepScroll) {
+      const conv = detail.conversation;
+      const avatar = conversationAvatar(conv);
+      const windowState = replyWindowState(conv);
+      const windowNote = windowState.open
+        ? `<span class="text-[10px] text-emerald-300">Reply window open · ${windowState.hoursLeft}h left</span>`
+        : '<span class="text-[10px] text-amber-300">Reply window closed</span>';
+      const messagesHtml = detail.messages.map(renderInstagramMessage).join('') ||
+        '<p class="text-xs text-slate-500 text-center">No messages yet.</p>';
+
+      const existing = document.getElementById('igMessagesBox');
+      if (keepScroll && existing && document.getElementById('openDetailContainer')?.dataset.igsid === conv.igsid) {
+        const nearBottom = existing.scrollTop + existing.clientHeight >= existing.scrollHeight - 60;
+        existing.innerHTML = messagesHtml;
+        document.getElementById('igWindowNote').innerHTML = windowNote;
+        setInstagramComposerState(windowState.open);
+        if (nearBottom) existing.scrollTop = existing.scrollHeight;
+        return;
+      }
+
+      document.getElementById('emptyWorkspaceState').style.display = 'none';
+      const old = document.getElementById('openDetailContainer');
+      if (old) old.remove();
+      const container = document.createElement('div');
+      container.id = 'openDetailContainer';
+      container.dataset.igsid = conv.igsid;
+      container.className = 'flex flex-col h-full';
+      container.innerHTML = `
+        <div class="px-6 py-4 border-b border-slate-800/85 flex items-center gap-3">
+          <img src="${escapeHtml(avatar.src)}" onerror="this.onerror=null;this.src='${escapeHtml(avatar.fallback)}'" class="w-9 h-9 rounded-full object-cover bg-slate-800" alt="">
+          <div class="flex-1 min-w-0">
+            <h4 class="text-sm font-semibold truncate">${escapeHtml(conversationLabel(conv))}</h4>
+            <div class="flex items-center gap-2">
+              ${conv.name && conv.username ? `<span class="text-[10px] text-slate-400 truncate">${escapeHtml(conv.name)}</span>` : ''}
+              <span id="igWindowNote">${windowNote}</span>
+            </div>
+          </div>
+          <span class="text-[10px] text-slate-500 text-right leading-snug">Messaging as<br><span class="text-pink-300">@${escapeHtml(activeInstagram.username)}</span></span>
+        </div>
+        <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-3" id="igMessagesBox">${messagesHtml}</div>
+        <div class="px-6 pt-3 pb-5 border-t border-slate-800/85 flex flex-col gap-2 bg-slate-950/10">
+          <p id="igComposerNote" class="hidden text-[11px] text-amber-300">Instagram only allows replies within 24 hours of this person's last message. Ask them to message again to reopen the window.</p>
+          <div class="flex gap-3 items-center">
+            <input type="text" id="igComposerInput" class="flex-1 h-11 bg-black/25 border border-slate-800/80 rounded-xl px-4 text-sm focus:outline-none focus:border-pink-500/50 transition-all disabled:opacity-50" placeholder="Message ${escapeHtml(conversationLabel(conv))}…" oninput="updateInstagramComposerCount()" onkeydown="if(event.key==='Enter')sendInstagramMessage()">
+            <button id="igSendBtn" class="w-11 h-11 bg-pink-600 hover:bg-pink-500 active:scale-95 rounded-xl flex items-center justify-center transition-all disabled:opacity-50 disabled:pointer-events-none" onclick="sendInstagramMessage()">
+              <svg class="w-5 h-5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
+            </button>
+          </div>
+          <span id="igComposerCount" class="text-[10px] text-slate-500 self-end">0 / 1000 bytes</span>
+        </div>`;
+      document.getElementById('workspaceDetail').appendChild(container);
+      setInstagramComposerState(windowState.open);
+      const box = document.getElementById('igMessagesBox');
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function setInstagramComposerState(open) {
+      const input = document.getElementById('igComposerInput');
+      const btn = document.getElementById('igSendBtn');
+      const note = document.getElementById('igComposerNote');
+      if (!input || !btn || !note) return;
+      if (btn.dataset.loading) return;
+      input.disabled = !open;
+      btn.disabled = !open;
+      note.classList.toggle('hidden', open);
+    }
+
+    function instagramByteLength(text) {
+      return new TextEncoder().encode(text).length;
+    }
+
+    function updateInstagramComposerCount() {
+      const input = document.getElementById('igComposerInput');
+      const count = document.getElementById('igComposerCount');
+      if (!input || !count) return;
+      const bytes = instagramByteLength(input.value.trim());
+      count.textContent = `${bytes} / 1000 bytes`;
+      count.classList.toggle('text-red-400', bytes > 1000);
+      count.classList.toggle('text-slate-500', bytes <= 1000);
+    }
+
+    async function sendInstagramMessage() {
+      if (!activeInstagram || !selectedInstagramIgsid) return;
+      const input = document.getElementById('igComposerInput');
+      const btn = document.getElementById('igSendBtn');
+      if (!input || input.disabled) return;
+      const text = input.value.trim();
+      if (!text) return;
+      if (instagramByteLength(text) > 1000) {
+        showAlertDialog('Message Too Long', 'Instagram allows up to 1000 bytes per message. Please shorten it.');
+        return;
+      }
+      const igUserId = activeInstagram.igUserId;
+      const igsid = selectedInstagramIgsid;
+      await runWithLoading(btn, async () => {
+        try {
+          const res = await apiFetch(`/api/v1/instagram/connections/${encodeURIComponent(igUserId)}/conversations/${encodeURIComponent(igsid)}/messages`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text }),
+          });
+          if (!res.ok) throw new Error(await readInstagramError(res, 'Could not send the message.'));
+          input.value = '';
+          updateInstagramComposerCount();
+          await openInstagramConversation(igsid, true);
+          const box = document.getElementById('igMessagesBox');
+          if (box) box.scrollTop = box.scrollHeight;
+        } catch (error) {
+          showAlertDialog('Message Not Sent', error.message);
+        }
+      });
+      input.focus();
+    }
+
+    function handleInstagramMessageEvent(data) {
+      if (!data || !data.igUserId) return;
+      if (!isInstagramViewOf(data.igUserId, 'ig-inbox')) {
+        const btn = document.querySelector(`[data-ig-inbox="${data.igUserId}"]`);
+        if (btn && !btn.querySelector('.activity-dot')) {
+          const dot = document.createElement('span');
+          dot.className = 'activity-dot ml-auto w-2 h-2 rounded-full bg-pink-400 animate-pulse-dot';
+          btn.appendChild(dot);
+        }
+        return;
+      }
+      const refreshOpen = data.igsid && data.igsid === selectedInstagramIgsid
+        ? openInstagramConversation(selectedInstagramIgsid, true)
+        : Promise.resolve();
+      refreshOpen.then(() => fetchInstagramConversations(false));
     }
 
     function selectPageTab(pageId, tab) {
@@ -1363,6 +1672,8 @@
             }
           } else if (event === 'instagram_comment') {
             handleInstagramCommentEvent(data);
+          } else if (event === 'instagram_message') {
+            handleInstagramMessageEvent(data);
           } else if (event === 'posts_updated') {
             if (activeTab === 'post') {
               fetchPostsList(false);

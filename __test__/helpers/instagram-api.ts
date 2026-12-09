@@ -15,6 +15,8 @@ export interface IInstagramApiOverrides {
   media?: { status: number; body: unknown }
   comments?: { status: number; body: unknown }
   reply?: { status: number; body: unknown }
+  userProfile?: { status: number; body: unknown }
+  sendMessage?: { status: number; body: unknown }
 }
 
 export const DEFAULT_RESPONSES = {
@@ -112,6 +114,11 @@ export const DEFAULT_RESPONSES = {
     },
   },
   reply: { status: 200, body: { id: '17900000000000099' } },
+  userProfile: {
+    status: 200,
+    body: { name: 'Customer One', username: 'customer_one', profile_pic: 'https://cdn.example.test/u1.jpg' },
+  },
+  sendMessage: { status: 200, body: { recipient_id: '9001', message_id: 'mid.sent.1' } },
 }
 
 function jsonResponse(response: { status: number; body: unknown }): Response {
@@ -145,7 +152,14 @@ export function stubInstagramApi(overrides: IInstagramApiOverrides = {}): {
     if (url.includes('graph.instagram.com/') && url.includes('/me?')) {
       return jsonResponse(responses.profile)
     }
-    const path = new URL(url).pathname
+    const parsedUrl = new URL(url)
+    const path = parsedUrl.pathname
+    if (/\/messages$/.test(path)) {
+      return jsonResponse(responses.sendMessage)
+    }
+    if (parsedUrl.searchParams.get('fields')?.includes('profile_pic')) {
+      return jsonResponse(responses.userProfile)
+    }
     if (/\/media$/.test(path)) {
       return jsonResponse(responses.mediaList)
     }

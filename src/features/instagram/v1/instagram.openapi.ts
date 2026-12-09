@@ -131,3 +131,48 @@ export const replyToInstagramCommentSpec = describeRoute({
     },
   },
 })
+
+export const listInstagramConversationsSpec = describeRoute({
+  tags: ['Instagram'],
+  summary: 'List direct-message conversations received since the account was connected',
+  responses: {
+    200: {
+      description: 'Conversations, most recent first, with unread counts and when the 24-hour reply window ends',
+    },
+    404: {
+      description: 'Account not connected for this user',
+    },
+  },
+})
+
+export const getInstagramConversationSpec = describeRoute({
+  tags: ['Instagram'],
+  summary: 'Get a conversation and its messages, and mark it read',
+  responses: {
+    200: {
+      description: 'The conversation and its messages, oldest first',
+    },
+    404: {
+      description: 'Account not connected for this user, or no such conversation',
+    },
+  },
+})
+
+export const sendInstagramMessageSpec = describeRoute({
+  tags: ['Instagram'],
+  summary: 'Send a direct-message reply as the connected account',
+  responses: {
+    201: {
+      description: 'Message sent',
+    },
+    400: {
+      description: 'Empty or over 1000 bytes, or Instagram refused it (for example outside the 24-hour window)',
+    },
+    401: {
+      description: 'Not signed in, or the Instagram login expired',
+    },
+    404: {
+      description: 'Account not connected for this user, or no such conversation',
+    },
+  },
+})

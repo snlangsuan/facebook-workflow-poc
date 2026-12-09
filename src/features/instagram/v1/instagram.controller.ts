@@ -7,9 +7,12 @@ import { successResponseSchema } from '#/common/schemas/share.schema'
 import {
   instagramAuthorizeResponseSchema,
   instagramConnectionItemResponseSchema,
+  instagramConversationDetailResponseSchema,
+  instagramConversationItemResponseSchema,
   instagramCreatedReplyResponseSchema,
   instagramMediaDetailResponseSchema,
   instagramMediaPageResponseSchema,
+  instagramMessageResponseSchema,
   instagramWebhookPayloadSchema,
 } from '#/features/instagram/v1/instagram.schema'
 import { instagramService } from '#/features/instagram/v1/instagram.service'
@@ -20,9 +23,11 @@ import type {
   TInstagramCallbackQuery,
   TInstagramCommentParamPayload,
   TInstagramConnectionParamPayload,
+  TInstagramConversationParamPayload,
   TInstagramMediaListQuery,
   TInstagramMediaParamPayload,
   TInstagramReplyPayload,
+  TInstagramSendMessagePayload,
   TInstagramWebhookPayload,
   TInstagramWebhookVerifyQuery,
 } from '#/features/instagram/v1/instagram.type'
@@ -34,6 +39,7 @@ const STATE_COOKIE = 'instagram_oauth_state'
 const COOKIE_PATH = '/demo'
 const STATE_COOKIE_MAX_AGE_SECONDS = 600
 const COMMENT_EVENT = 'instagram_comment'
+const MESSAGE_EVENT = 'instagram_message'
 
 function currentUserId(c: { get: (key: string) => unknown }): string {
   const userId = c.get('user_id')
@@ -128,6 +134,16 @@ export const instagramController = {
       )
       for (const event of instagramService.extractCommentEvents(payload)) {
         sseBroker.broadcast(COMMENT_EVENT, event, event.igUserId)
+      }
+      try {
+        for (const event of await instagramService.recordMessagingEvents(payload)) {
+          sseBroker.broadcast(MESSAGE_EVENT, event, event.igUserId)
+        }
+      } catch (error) {
+        logger.error(
+          { errorName: error instanceof Error ? error.name : 'unknown' },
+          '❌ [INSTAGRAM] could not store a direct message',
+        )
       }
     }
     return c.json(successResponseSchema.parse({ success: true }))
@@ -258,6 +274,57 @@ export const instagramController = {
     try {
       const reply = await instagramService.replyToComment(currentUserId(c), igUserId, commentId, message)
       return c.json(instagramCreatedReplyResponseSchema.parse(reply), 201)
+    } catch (error) {
+      return errorResponse(c, error)
+    }
+  },
+  listConversations: async <
+    E extends Env,
+    P extends string,
+    I extends Input & ParamInputSchema<TInstagramConnectionParamPayload>,
+  >(
+    c: Context<E, P, I>,
+  ) => {
+    const { igUserId } = c.req.valid('param')
+    try {
+      const conversations = await instagramService.listConversations(currentUserId(c), igUserId)
+      return c.json(instagramConversationItemResponseSchema.parse(conversations))
+    } catch (error) {
+      return errorResponse(c, error)
+    }
+  },
+
+  getConversation: async <
+    E extends Env,
+    P extends string,
+    I extends Input & ParamInputSchema<TInstagramConversationParamPayload>,
+  >(
+    c: Context<E, P, I>,
+  ) => {
+    const { igUserId, igsid } = c.req.valid('param')
+    try {
+      const detail = await instagramService.getConversationDetail(currentUserId(c), igUserId, igsid)
+      return c.json(instagramConversationDetailResponseSchema.parse(detail))
+    } catch (error) {
+      return errorResponse(c, error)
+    }
+  },
+
+  sendMessage: async <
+    E extends Env,
+    P extends string,
+    I extends Input &
+      ParamInputSchema<TInstagramConversationParamPayload> &
+      JsonInputSchema<TInstagramSendMessagePayload>,
+  >(
+    c: Context<E, P, I>,
+  ) => {
+    const { igUserId, igsid } = c.req.valid('param')
+    const { text } = c.req.valid('json')
+    try {
+      const message = await instagramService.sendMessage(currentUserId(c), igUserId, igsid, text)
+      sseBroker.broadcast(MESSAGE_EVENT, { igUserId, igsid }, igUserId)
+      return c.json(instagramMessageResponseSchema.parse(message), 201)
     } catch (error) {
       return errorResponse(c, error)
     }
