@@ -38,6 +38,7 @@ const PROFILE_FIELDS = 'user_id,username,name,profile_picture_url,account_type'
 const WEBHOOK_FIELDS = 'comments,messages'
 const OAUTH_STATE_TTL_MINUTES = 10
 const CODE_FRAGMENT_SUFFIX = '#_'
+const CALLBACK_PATH = '/demo/api/v1/instagram/callback'
 
 function errorCode(error: unknown): string | undefined {
   if (typeof error === 'object' && error !== null && 'code' in error) {
@@ -173,7 +174,11 @@ export const instagramService = {
   },
 
   redirectUri(): string {
-    return envVariables.INSTAGRAM_REDIRECT_URI || `${envVariables.BASE_URL}/demo/api/v1/instagram/callback`
+    if (envVariables.INSTAGRAM_REDIRECT_URI) {
+      return envVariables.INSTAGRAM_REDIRECT_URI
+    }
+    const siteRoot = envVariables.BASE_URL.replace(/\/+$/, '').replace(/\/demo$/, '')
+    return `${siteRoot}${CALLBACK_PATH}`
   },
 
   buildAuthorizeUrl(state: string): string {

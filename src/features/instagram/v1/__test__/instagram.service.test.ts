@@ -1,11 +1,12 @@
 import crypto from 'node:crypto'
 
-import { beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 
 import type { TInstagramWebhookPayload } from '#/features/instagram/v1/instagram.type'
 
 const { instagramService } = await import('#/features/instagram/v1/instagram.service')
 const { fakeRtdb } = await import('~/__test__/setup')
+const { envVariables } = await import('#/factory')
 const { stubInstagramApi } = await import('~/__test__/helpers/instagram-api')
 
 function sign(body: string, secret: string): string {
@@ -313,5 +314,47 @@ describe('instagramService login flow', () => {
     } finally {
       api.restore()
     }
+  })
+})
+
+describe('instagramService.redirectUri', () => {
+  const originalBaseUrl = envVariables.BASE_URL
+  const originalOverride = envVariables.INSTAGRAM_REDIRECT_URI
+
+  afterEach(() => {
+    envVariables.BASE_URL = originalBaseUrl
+    envVariables.INSTAGRAM_REDIRECT_URI = originalOverride
+  })
+
+  const expected = 'https://studio.example.test/demo/api/v1/instagram/callback'
+
+  test.each([
+    ['site root', 'https://studio.example.test'],
+    ['site root with a trailing slash', 'https://studio.example.test/'],
+    ['the /demo app path', 'https://studio.example.test/demo'],
+    ['the /demo app path with a trailing slash', 'https://studio.example.test/demo/'],
+  ])('adds /demo only once when BASE_URL is the %s', (_label: string, baseUrl: string) => {
+    envVariables.BASE_URL = baseUrl
+    envVariables.INSTAGRAM_REDIRECT_URI = undefined
+    expect(instagramService.redirectUri()).toBe(expected)
+  })
+
+  test('keeps a path that merely starts with demo', () => {
+    envVariables.BASE_URL = 'https://studio.example.test/demos'
+    envVariables.INSTAGRAM_REDIRECT_URI = undefined
+    expect(instagramService.redirectUri()).toBe('https://studio.example.test/demos/demo/api/v1/instagram/callback')
+  })
+
+  test('uses INSTAGRAM_REDIRECT_URI as-is when set', () => {
+    envVariables.BASE_URL = 'https://studio.example.test/demo'
+    envVariables.INSTAGRAM_REDIRECT_URI = 'https://other.example.test/cb'
+    expect(instagramService.redirectUri()).toBe('https://other.example.test/cb')
+  })
+
+  test('the authorize URL carries the corrected redirect URI', () => {
+    envVariables.BASE_URL = 'https://studio.example.test/demo'
+    envVariables.INSTAGRAM_REDIRECT_URI = undefined
+    const url = new URL(instagramService.buildAuthorizeUrl('state-1'))
+    expect(url.searchParams.get('redirect_uri')).toBe(expected)
   })
 })
