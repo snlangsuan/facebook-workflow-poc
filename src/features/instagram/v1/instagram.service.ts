@@ -1,12 +1,19 @@
 import crypto from 'node:crypto'
 
 import ApplicationException from '#/common/exceptions/application.exception'
+import ObjectNotFoundException from '#/common/exceptions/object.not.found.exception'
 import { logger } from '#/common/libs/logger.lib'
+import { EHttpStatusCode } from '#/common/types/response.type'
 import { formatToIso, getUtcTime } from '#/common/utils/datetime.util'
 import { envVariables } from '#/factory'
 import { instagramRepository } from '#/features/instagram/v1/instagram.repository'
 import {
+  instagramApiCommentListSchema,
+  instagramApiCreatedSchema,
   instagramApiErrorSchema,
+  instagramApiMediaListSchema,
+  instagramApiMediaSchema,
+  instagramCommentWebhookValueSchema,
   instagramLongLivedTokenResponseSchema,
   instagramProfileResponseSchema,
   instagramShortLivedTokenResponseSchema,
@@ -14,14 +21,24 @@ import {
 
 import type {
   IInstagramAuthorizeRequest,
+  IInstagramCommentEvent,
   IInstagramHttpResult,
   IInstagramSignatureResult,
   IInstagramSigningSecret,
+  TInstagramApiComment,
+  TInstagramApiMedia,
+  TInstagramApiReply,
+  TInstagramCommentResponse,
   TInstagramConnectionRecord,
   TInstagramConnectionResponse,
+  TInstagramCreatedReplyResponse,
   TInstagramLongLivedTokenResponse,
+  TInstagramMediaDetailResponse,
+  TInstagramMediaPageResponse,
+  TInstagramMediaResponse,
   TInstagramOAuthState,
   TInstagramProfile,
+  TInstagramReplyResponse,
   TInstagramShortLivedToken,
   TInstagramWebhookPayload,
   TInstagramWebhookSummary,
@@ -39,6 +56,13 @@ const WEBHOOK_FIELDS = 'comments,messages'
 const OAUTH_STATE_TTL_MINUTES = 10
 const CODE_FRAGMENT_SUFFIX = '#_'
 const CALLBACK_PATH = '/demo/api/v1/instagram/callback'
+const MEDIA_FIELDS = 'id,caption,media_type,media_url,thumbnail_url,permalink,timestamp,comments_count,like_count'
+const REPLY_FIELDS = 'id,text,timestamp,username,like_count,hidden'
+const COMMENT_FIELDS = `${REPLY_FIELDS},replies{${REPLY_FIELDS}}`
+const MEDIA_PAGE_SIZE = '24'
+const COMMENT_PAGE_SIZE = '50'
+const COMMENTS_FIELD = 'comments'
+const EXPIRED_TOKEN_CODE = 190
 
 function errorCode(error: unknown): string | undefined {
   if (typeof error === 'object' && error !== null && 'code' in error) {
@@ -88,6 +112,66 @@ function describeApiError(body: unknown): string {
     return error
   }
   return error?.message ?? 'unexpected response'
+}
+
+function apiErrorCode(body: unknown): number | undefined {
+  const parsed = instagramApiErrorSchema.safeParse(body)
+  if (!parsed.success || typeof parsed.data.error !== 'object') {
+    return undefined
+  }
+  return parsed.data.error.code
+}
+
+function rejectApiCall(action: string, result: IInstagramHttpResult): never {
+  const reason = describeApiError(result.body)
+  const code = apiErrorCode(result.body)
+  logger.warn({ status: result.status, code, reason }, `⚠️ [INSTAGRAM] ${action} failed`)
+  if (code === EXPIRED_TOKEN_CODE) {
+    throw new ApplicationException(
+      'The Instagram login for this account has expired. Disconnect it and connect it again.',
+      EHttpStatusCode.UNAUTHORIZED,
+    )
+  }
+  throw new ApplicationException(`Instagram refused to ${action}: ${reason}`, EHttpStatusCode.BAD_REQUEST)
+}
+
+function byOldestFirst(a: TInstagramApiReply, b: TInstagramApiReply): number {
+  return (a.timestamp ?? '').localeCompare(b.timestamp ?? '')
+}
+
+function toMediaResponse(media: TInstagramApiMedia): TInstagramMediaResponse {
+  return {
+    id: media.id,
+    caption: media.caption ?? '',
+    mediaType: media.media_type ?? 'IMAGE',
+    mediaUrl: media.media_url ?? null,
+    thumbnailUrl: media.thumbnail_url ?? null,
+    permalink: media.permalink ?? null,
+    timestamp: media.timestamp ?? null,
+    commentsCount: media.comments_count ?? 0,
+    likeCount: media.like_count ?? null,
+  }
+}
+
+function toReplyResponse(reply: TInstagramApiReply, ownUsername: string): TInstagramReplyResponse {
+  const username = reply.username ?? ''
+  return {
+    id: reply.id,
+    text: reply.text ?? '',
+    username,
+    timestamp: reply.timestamp ?? null,
+    likeCount: reply.like_count ?? 0,
+    hidden: reply.hidden ?? false,
+    isOwn: username !== '' && username === ownUsername,
+  }
+}
+
+function toCommentResponse(comment: TInstagramApiComment, ownUsername: string): TInstagramCommentResponse {
+  const replies = [...(comment.replies?.data ?? [])].sort(byOldestFirst)
+  return {
+    ...toReplyResponse(comment, ownUsername),
+    replies: replies.map((reply) => toReplyResponse(reply, ownUsername)),
+  }
 }
 
 function graphUrl(path: string, params: Record<string, string>): string {
@@ -325,5 +409,104 @@ export const instagramService = {
     await instagramRepository.deleteConnection(userId, igUserId)
     logger.info({ igUserId }, '🔌 [INSTAGRAM] account disconnected')
     return true
+  },
+  async getAuthorizedConnection(userId: string, igUserId: string): Promise<TInstagramConnectionRecord> {
+    const connection = await instagramRepository.getConnection(userId, igUserId)
+    if (!connection) {
+      throw new ObjectNotFoundException('Instagram account not found')
+    }
+    return connection
+  },
+
+  async listOwnedAccountIds(userId: string): Promise<Set<string>> {
+    const records = await instagramRepository.listConnections(userId)
+    return new Set(records.map((record) => record.ig_user_id))
+  },
+
+  async listMedia(userId: string, igUserId: string, after?: string): Promise<TInstagramMediaPageResponse> {
+    const connection = await instagramService.getAuthorizedConnection(userId, igUserId)
+    const params: Record<string, string> = {
+      fields: MEDIA_FIELDS,
+      limit: MEDIA_PAGE_SIZE,
+      access_token: connection.access_token,
+    }
+    if (after) {
+      params.after = after
+    }
+    const result = await requestJson(graphUrl(`${igUserId}/media`, params))
+    const parsed = instagramApiMediaListSchema.safeParse(result.body)
+    if (!result.ok || !parsed.success) {
+      return rejectApiCall('list the posts', result)
+    }
+    const nextCursor = parsed.data.paging?.next ? (parsed.data.paging.cursors?.after ?? null) : null
+    return { items: parsed.data.data.map(toMediaResponse), nextCursor }
+  },
+
+  async getMediaDetail(userId: string, igUserId: string, mediaId: string): Promise<TInstagramMediaDetailResponse> {
+    const connection = await instagramService.getAuthorizedConnection(userId, igUserId)
+    const [mediaResult, commentsResult] = await Promise.all([
+      requestJson(graphUrl(mediaId, { fields: MEDIA_FIELDS, access_token: connection.access_token })),
+      requestJson(
+        graphUrl(`${mediaId}/comments`, {
+          fields: COMMENT_FIELDS,
+          limit: COMMENT_PAGE_SIZE,
+          access_token: connection.access_token,
+        }),
+      ),
+    ])
+    const media = instagramApiMediaSchema.safeParse(mediaResult.body)
+    if (!mediaResult.ok || !media.success) {
+      return rejectApiCall('open the post', mediaResult)
+    }
+    const comments = instagramApiCommentListSchema.safeParse(commentsResult.body)
+    if (!commentsResult.ok || !comments.success) {
+      return rejectApiCall('load the comments', commentsResult)
+    }
+    return {
+      media: toMediaResponse(media.data),
+      comments: comments.data.data.map((comment) => toCommentResponse(comment, connection.username)),
+      hasMoreComments: Boolean(comments.data.paging?.next),
+    }
+  },
+
+  async replyToComment(
+    userId: string,
+    igUserId: string,
+    commentId: string,
+    message: string,
+  ): Promise<TInstagramCreatedReplyResponse> {
+    const connection = await instagramService.getAuthorizedConnection(userId, igUserId)
+    const result = await requestJson(
+      graphUrl(`${commentId}/replies`, { message, access_token: connection.access_token }),
+      { method: 'POST' },
+    )
+    const parsed = instagramApiCreatedSchema.safeParse(result.body)
+    if (!result.ok || !parsed.success) {
+      return rejectApiCall('post the reply', result)
+    }
+    logger.info({ igUserId, commentId, replyId: parsed.data.id }, '💬 [INSTAGRAM] replied to a comment')
+    return { id: parsed.data.id }
+  },
+
+  extractCommentEvents(payload: TInstagramWebhookPayload): IInstagramCommentEvent[] {
+    const events: IInstagramCommentEvent[] = []
+    for (const entry of payload.entry) {
+      if (!entry.id) {
+        continue
+      }
+      const values: unknown[] = entry.changes
+        .filter((change) => change.field === COMMENTS_FIELD)
+        .map((change) => change.value)
+      if (entry.field === COMMENTS_FIELD) {
+        values.push(entry.value)
+      }
+      for (const value of values) {
+        const parsed = instagramCommentWebhookValueSchema.safeParse(value)
+        if (parsed.success) {
+          events.push({ igUserId: entry.id, mediaId: parsed.data.media?.id ?? null, commentId: parsed.data.id })
+        }
+      }
+    }
+    return events
   },
 }

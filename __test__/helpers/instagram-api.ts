@@ -11,6 +11,10 @@ export interface IInstagramApiOverrides {
   longLived?: { status: number; body: unknown }
   profile?: { status: number; body: unknown }
   subscribe?: { status: number; body: unknown }
+  mediaList?: { status: number; body: unknown }
+  media?: { status: number; body: unknown }
+  comments?: { status: number; body: unknown }
+  reply?: { status: number; body: unknown }
 }
 
 export const DEFAULT_RESPONSES = {
@@ -39,6 +43,75 @@ export const DEFAULT_RESPONSES = {
     },
   },
   subscribe: { status: 200, body: { success: true } },
+  mediaList: {
+    status: 200,
+    body: {
+      data: [
+        {
+          id: '18000000000000001',
+          caption: 'New arrivals this week',
+          media_type: 'IMAGE',
+          media_url: 'https://cdn.example.test/m1.jpg',
+          permalink: 'https://www.instagram.com/p/AAA/',
+          timestamp: '2026-12-01T10:00:00+0000',
+          comments_count: 3,
+          like_count: 12,
+        },
+        { id: '18000000000000002', media_type: 'VIDEO', thumbnail_url: 'https://cdn.example.test/t2.jpg' },
+      ],
+      paging: {
+        cursors: { before: 'BEFORE', after: 'AFTER_CURSOR' },
+        next: 'https://graph.instagram.com/v25.0/17841400000000001/media?after=AFTER_CURSOR',
+      },
+    },
+  },
+  media: {
+    status: 200,
+    body: {
+      id: '18000000000000001',
+      caption: 'New arrivals this week',
+      media_type: 'IMAGE',
+      media_url: 'https://cdn.example.test/m1.jpg',
+      permalink: 'https://www.instagram.com/p/AAA/',
+      timestamp: '2026-12-01T10:00:00+0000',
+      comments_count: 3,
+      like_count: 12,
+    },
+  },
+  comments: {
+    status: 200,
+    body: {
+      data: [
+        {
+          id: '17900000000000001',
+          text: 'Is this available in blue?',
+          timestamp: '2026-12-02T09:00:00+0000',
+          username: 'customer_one',
+          like_count: 1,
+          hidden: false,
+          replies: {
+            data: [
+              {
+                id: '17900000000000003',
+                text: 'Thanks!',
+                timestamp: '2026-12-02T09:10:00+0000',
+                username: 'customer_one',
+              },
+              {
+                id: '17900000000000002',
+                text: 'Yes it is!',
+                timestamp: '2026-12-02T09:05:00+0000',
+                username: 'demo_shop',
+              },
+            ],
+          },
+        },
+        { id: '17900000000000004', text: 'Love it', timestamp: '2026-12-01T12:00:00+0000', username: 'customer_two' },
+      ],
+      paging: { cursors: { after: 'C_AFTER' } },
+    },
+  },
+  reply: { status: 200, body: { id: '17900000000000099' } },
 }
 
 function jsonResponse(response: { status: number; body: unknown }): Response {
@@ -71,6 +144,19 @@ export function stubInstagramApi(overrides: IInstagramApiOverrides = {}): {
     }
     if (url.includes('graph.instagram.com/') && url.includes('/me?')) {
       return jsonResponse(responses.profile)
+    }
+    const path = new URL(url).pathname
+    if (/\/media$/.test(path)) {
+      return jsonResponse(responses.mediaList)
+    }
+    if (/\/comments$/.test(path)) {
+      return jsonResponse(responses.comments)
+    }
+    if (/\/replies$/.test(path)) {
+      return jsonResponse(responses.reply)
+    }
+    if (/^\/v[\d.]+\/\d+$/.test(path)) {
+      return jsonResponse(responses.media)
     }
     return jsonResponse({ status: 404, body: { error: { message: `unexpected test URL ${url}` } } })
   }) as typeof fetch)

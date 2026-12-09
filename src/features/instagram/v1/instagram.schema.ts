@@ -127,3 +127,114 @@ export const instagramApiErrorSchema = z.object({
     ])
     .optional(),
 })
+
+export const instagramMediaParamPayloadSchema = z.object({
+  igUserId: z.string().regex(/^\d+$/),
+  mediaId: z.string().regex(/^\d+$/),
+})
+
+export const instagramCommentParamPayloadSchema = z.object({
+  igUserId: z.string().regex(/^\d+$/),
+  commentId: z.string().regex(/^\d+$/),
+})
+
+export const instagramMediaListQuerySchema = z.object({
+  after: z.string().min(1).max(512).optional(),
+})
+
+export const instagramReplyPayloadSchema = z.object({
+  message: z.string().trim().min(1).max(2200),
+})
+
+const instagramPagingSchema = z
+  .object({
+    cursors: z.object({ after: z.string().optional() }).optional(),
+    next: z.string().optional(),
+  })
+  .optional()
+
+export const instagramApiMediaSchema = z.object({
+  id: z.string(),
+  caption: z.string().optional(),
+  media_type: z.string().optional(),
+  media_url: z.string().optional(),
+  thumbnail_url: z.string().optional(),
+  permalink: z.string().optional(),
+  timestamp: z.string().optional(),
+  comments_count: z.number().optional(),
+  like_count: z.number().optional(),
+})
+
+export const instagramApiMediaListSchema = z.object({
+  data: z.array(instagramApiMediaSchema).default([]),
+  paging: instagramPagingSchema,
+})
+
+export const instagramApiReplySchema = z.object({
+  id: z.string(),
+  text: z.string().optional(),
+  timestamp: z.string().optional(),
+  username: z.string().optional(),
+  like_count: z.number().optional(),
+  hidden: z.boolean().optional(),
+})
+
+export const instagramApiCommentSchema = instagramApiReplySchema.extend({
+  replies: z.object({ data: z.array(instagramApiReplySchema).default([]) }).optional(),
+})
+
+export const instagramApiCommentListSchema = z.object({
+  data: z.array(instagramApiCommentSchema).default([]),
+  paging: instagramPagingSchema,
+})
+
+export const instagramApiCreatedSchema = z.object({
+  id: z.string(),
+})
+
+export const instagramCommentWebhookValueSchema = z.object({
+  id: z.string(),
+  parent_id: z.string().optional(),
+  media: z.object({ id: z.string() }).optional(),
+})
+
+export const instagramMediaResponseSchema = z.object({
+  id: z.string(),
+  caption: z.string(),
+  mediaType: z.string(),
+  mediaUrl: z.string().nullable(),
+  thumbnailUrl: z.string().nullable(),
+  permalink: z.string().nullable(),
+  timestamp: z.string().nullable(),
+  commentsCount: z.number(),
+  likeCount: z.number().nullable(),
+})
+
+export const instagramMediaPageResponseSchema = z.object({
+  items: z.array(instagramMediaResponseSchema),
+  nextCursor: z.string().nullable(),
+})
+
+export const instagramReplyResponseSchema = z.object({
+  id: z.string(),
+  text: z.string(),
+  username: z.string(),
+  timestamp: z.string().nullable(),
+  likeCount: z.number(),
+  hidden: z.boolean(),
+  isOwn: z.boolean(),
+})
+
+export const instagramCommentResponseSchema = instagramReplyResponseSchema.extend({
+  replies: z.array(instagramReplyResponseSchema),
+})
+
+export const instagramMediaDetailResponseSchema = z.object({
+  media: instagramMediaResponseSchema,
+  comments: z.array(instagramCommentResponseSchema),
+  hasMoreComments: z.boolean(),
+})
+
+export const instagramCreatedReplyResponseSchema = z.object({
+  id: z.string(),
+})

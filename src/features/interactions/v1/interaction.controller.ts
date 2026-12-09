@@ -7,6 +7,7 @@ import { logger } from '#/common/libs/logger.lib'
 import { successResponseSchema } from '#/common/schemas/share.schema'
 import { formatToIso } from '#/common/utils/datetime.util'
 import { envVariables } from '#/factory'
+import { instagramService } from '#/features/instagram/v1/instagram.service'
 import { interactionService, sseBroker } from '#/features/interactions/v1/interaction.service'
 
 import type { JsonInputSchema, ParamInputSchema, QueryInputSchema } from '#/common/types/app.type'
@@ -174,9 +175,16 @@ export const interactionController = {
       // read-timeout fires, and hint a client reconnect delay.
       await stream.writeSSE({ event: 'connected', data: 'ok', retry: 5000 })
 
-      // Forward only events for Pages this viewer has connected — the same rule the REST
+      // Forward only events for Pages and Instagram accounts this viewer has connected — the same rule the REST
       // reads apply, so the live stream can't hand one workspace another's activity.
-      let ownedPageIds = await interactionService.listOwnedPageIds(currentUserId(c))
+      const listOwnedScopes = async (): Promise<Set<string>> => {
+        const [pageIds, instagramIds] = await Promise.all([
+          interactionService.listOwnedPageIds(currentUserId(c)),
+          instagramService.listOwnedAccountIds(currentUserId(c)),
+        ])
+        return new Set([...pageIds, ...instagramIds])
+      }
+      let ownedPageIds = await listOwnedScopes()
 
       const unsubscribe = sseBroker.subscribe((data: string, pageId?: string) => {
         if (!pageId || !ownedPageIds.has(pageId)) {
@@ -192,8 +200,7 @@ export const interactionController = {
       // Heartbeat well under common proxy idle timeouts (often 30–60s). Also refreshes the
       // owned-page set so a Page connected mid-stream starts delivering without a reconnect.
       const interval = setInterval(() => {
-        void interactionService
-          .listOwnedPageIds(currentUserId(c))
+        void listOwnedScopes()
           .then((ids) => {
             ownedPageIds = ids
           })

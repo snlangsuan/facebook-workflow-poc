@@ -5,15 +5,22 @@ import { zValidator } from '#/core/middlewares/validator.middleware'
 import { instagramController } from '#/features/instagram/v1/instagram.controller'
 import {
   deleteInstagramConnectionSpec,
+  getInstagramMediaSpec,
   instagramAuthorizeSpec,
   instagramCallbackSpec,
   listInstagramConnectionsSpec,
+  listInstagramMediaSpec,
   receiveInstagramWebhookSpec,
+  replyToInstagramCommentSpec,
   verifyInstagramWebhookSpec,
 } from '#/features/instagram/v1/instagram.openapi'
 import {
   instagramCallbackQuerySchema,
+  instagramCommentParamPayloadSchema,
   instagramConnectionParamPayloadSchema,
+  instagramMediaListQuerySchema,
+  instagramMediaParamPayloadSchema,
+  instagramReplyPayloadSchema,
   instagramWebhookVerifyQuerySchema,
 } from '#/features/instagram/v1/instagram.schema'
 
@@ -45,4 +52,30 @@ instagramRouter.delete(
   authMiddleware(),
   zValidator('param', instagramConnectionParamPayloadSchema),
   instagramController.deleteConnection,
+)
+
+instagramRouter.get(
+  '/connections/:igUserId/media',
+  listInstagramMediaSpec,
+  authMiddleware(),
+  zValidator('param', instagramConnectionParamPayloadSchema),
+  zValidator('query', instagramMediaListQuerySchema),
+  instagramController.listMedia,
+)
+
+instagramRouter.get(
+  '/connections/:igUserId/media/:mediaId',
+  getInstagramMediaSpec,
+  authMiddleware(),
+  zValidator('param', instagramMediaParamPayloadSchema),
+  instagramController.getMedia,
+)
+
+instagramRouter.post(
+  '/connections/:igUserId/comments/:commentId/replies',
+  replyToInstagramCommentSpec,
+  authMiddleware(),
+  zValidator('param', instagramCommentParamPayloadSchema),
+  zValidator('json', instagramReplyPayloadSchema),
+  instagramController.replyToComment,
 )

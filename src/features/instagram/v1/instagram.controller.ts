@@ -1,19 +1,28 @@
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 
 import ApplicationException from '#/common/exceptions/application.exception'
+import { HttpException } from '#/common/exceptions/http.exception'
 import { logger } from '#/common/libs/logger.lib'
 import { successResponseSchema } from '#/common/schemas/share.schema'
 import {
   instagramAuthorizeResponseSchema,
   instagramConnectionItemResponseSchema,
+  instagramCreatedReplyResponseSchema,
+  instagramMediaDetailResponseSchema,
+  instagramMediaPageResponseSchema,
   instagramWebhookPayloadSchema,
 } from '#/features/instagram/v1/instagram.schema'
 import { instagramService } from '#/features/instagram/v1/instagram.service'
+import { sseBroker } from '#/features/interactions/v1/interaction.service'
 
-import type { ParamInputSchema, QueryInputSchema } from '#/common/types/app.type'
+import type { JsonInputSchema, ParamInputSchema, QueryInputSchema } from '#/common/types/app.type'
 import type {
   TInstagramCallbackQuery,
+  TInstagramCommentParamPayload,
   TInstagramConnectionParamPayload,
+  TInstagramMediaListQuery,
+  TInstagramMediaParamPayload,
+  TInstagramReplyPayload,
   TInstagramWebhookPayload,
   TInstagramWebhookVerifyQuery,
 } from '#/features/instagram/v1/instagram.type'
@@ -24,6 +33,7 @@ const DASHBOARD_PATH = '/demo/'
 const STATE_COOKIE = 'instagram_oauth_state'
 const COOKIE_PATH = '/demo'
 const STATE_COOKIE_MAX_AGE_SECONDS = 600
+const COMMENT_EVENT = 'instagram_comment'
 
 function currentUserId(c: { get: (key: string) => unknown }): string {
   const userId = c.get('user_id')
@@ -32,6 +42,14 @@ function currentUserId(c: { get: (key: string) => unknown }): string {
 
 function redirectToDashboard(c: Context, params: Record<string, string>): Response {
   return c.redirect(`${DASHBOARD_PATH}?${new URLSearchParams(params).toString()}`)
+}
+
+function errorResponse(c: Context, error: unknown): Response {
+  if (error instanceof HttpException) {
+    return c.json({ success: false, error: error.message }, error.statusCode)
+  }
+  logger.error(error, '❌ [INSTAGRAM] request failed')
+  return c.json({ success: false, error: 'Something went wrong. Please try again.' }, 500)
 }
 
 function parseWebhookPayloads(json: unknown): TInstagramWebhookPayload[] | null {
@@ -108,6 +126,9 @@ export const instagramController = {
         { matchedSecret: signature.matchedSecret, ...instagramService.summarizeWebhook(payload) },
         '📥 [INSTAGRAM] webhook received',
       )
+      for (const event of instagramService.extractCommentEvents(payload)) {
+        sseBroker.broadcast(COMMENT_EVENT, event, event.igUserId)
+      }
     }
     return c.json(successResponseSchema.parse({ success: true }))
   },
@@ -195,5 +216,50 @@ export const instagramController = {
       return c.json({ success: false, error: 'Instagram account not found' }, 404)
     }
     return c.json(successResponseSchema.parse({ success: true }))
+  },
+  listMedia: async <
+    E extends Env,
+    P extends string,
+    I extends Input & ParamInputSchema<TInstagramConnectionParamPayload> & QueryInputSchema<TInstagramMediaListQuery>,
+  >(
+    c: Context<E, P, I>,
+  ) => {
+    const { igUserId } = c.req.valid('param')
+    const { after } = c.req.valid('query')
+    try {
+      const page = await instagramService.listMedia(currentUserId(c), igUserId, after)
+      return c.json(instagramMediaPageResponseSchema.parse(page))
+    } catch (error) {
+      return errorResponse(c, error)
+    }
+  },
+
+  getMedia: async <E extends Env, P extends string, I extends Input & ParamInputSchema<TInstagramMediaParamPayload>>(
+    c: Context<E, P, I>,
+  ) => {
+    const { igUserId, mediaId } = c.req.valid('param')
+    try {
+      const detail = await instagramService.getMediaDetail(currentUserId(c), igUserId, mediaId)
+      return c.json(instagramMediaDetailResponseSchema.parse(detail))
+    } catch (error) {
+      return errorResponse(c, error)
+    }
+  },
+
+  replyToComment: async <
+    E extends Env,
+    P extends string,
+    I extends Input & ParamInputSchema<TInstagramCommentParamPayload> & JsonInputSchema<TInstagramReplyPayload>,
+  >(
+    c: Context<E, P, I>,
+  ) => {
+    const { igUserId, commentId } = c.req.valid('param')
+    const { message } = c.req.valid('json')
+    try {
+      const reply = await instagramService.replyToComment(currentUserId(c), igUserId, commentId, message)
+      return c.json(instagramCreatedReplyResponseSchema.parse(reply), 201)
+    } catch (error) {
+      return errorResponse(c, error)
+    }
   },
 }
