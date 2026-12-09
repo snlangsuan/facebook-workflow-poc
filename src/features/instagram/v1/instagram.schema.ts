@@ -238,3 +238,111 @@ export const instagramMediaDetailResponseSchema = z.object({
 export const instagramCreatedReplyResponseSchema = z.object({
   id: z.string(),
 })
+
+export const MAX_DM_BYTES = 1000
+
+export const instagramConversationParamPayloadSchema = z.object({
+  igUserId: z.string().regex(/^\d+$/),
+  igsid: z.string().regex(/^\d+$/),
+})
+
+export const instagramSendMessagePayloadSchema = z.object({
+  text: z
+    .string()
+    .trim()
+    .min(1)
+    .refine((value) => new TextEncoder().encode(value).length <= MAX_DM_BYTES, {
+      message: `Message must be ${MAX_DM_BYTES} bytes or less`,
+    }),
+})
+
+export const instagramMessagingAttachmentSchema = z.object({
+  type: z.string().optional(),
+  payload: z.object({ url: z.string().optional() }).nullable().optional(),
+})
+
+export const instagramMessagingEventSchema = z.object({
+  sender: z.object({ id: z.union([z.string(), z.number()]).transform(String) }),
+  recipient: z.object({ id: z.union([z.string(), z.number()]).transform(String) }),
+  timestamp: z.union([z.number(), z.string()]).optional(),
+  message: z.object({
+    mid: z.string().min(1),
+    text: z.string().optional(),
+    attachments: z.array(instagramMessagingAttachmentSchema).optional(),
+    is_echo: z.boolean().optional(),
+    is_deleted: z.boolean().optional(),
+    is_unsupported: z.boolean().optional(),
+  }),
+})
+
+export const instagramMessageAttachmentRecordSchema = z.object({
+  type: z.string(),
+  url: z.string().nullable(),
+})
+
+export const instagramMessageRecordSchema = z.object({
+  mid: z.string().min(1),
+  ig_user_id: z.string().min(1),
+  igsid: z.string().min(1),
+  direction: z.enum(['in', 'out']),
+  text: z.string().default(''),
+  attachments: z.array(instagramMessageAttachmentRecordSchema).default([]),
+  unsupported: z.boolean().default(false),
+  deleted: z.boolean().default(false),
+  sent_at: z.string(),
+})
+
+export const instagramConversationRecordSchema = z.object({
+  ig_user_id: z.string().min(1),
+  igsid: z.string().min(1),
+  username: z.string().nullable().default(null),
+  name: z.string().nullable().default(null),
+  profile_pic: z.string().nullable().default(null),
+  profile_fetched_at: z.string().nullable().default(null),
+  last_text: z.string().default(''),
+  last_direction: z.enum(['in', 'out']).default('in'),
+  last_message_at: z.string(),
+  last_incoming_at: z.string().nullable().default(null),
+  unread_count: z.number().default(0),
+  updated_at: z.string(),
+})
+
+export const instagramApiUserProfileSchema = z.object({
+  name: z.string().optional(),
+  username: z.string().optional(),
+  profile_pic: z.string().optional(),
+})
+
+export const instagramApiSentMessageSchema = z.object({
+  recipient_id: z.union([z.string(), z.number()]).transform(String).optional(),
+  message_id: z.string().min(1),
+})
+
+export const instagramConversationResponseSchema = z.object({
+  igsid: z.string(),
+  username: z.string().nullable(),
+  name: z.string().nullable(),
+  profilePic: z.string().nullable(),
+  lastText: z.string(),
+  lastDirection: z.enum(['in', 'out']),
+  lastMessageAt: z.string(),
+  unreadCount: z.number(),
+  replyWindowEndsAt: z.string().nullable(),
+})
+
+export const instagramConversationItemResponseSchema = z.array(instagramConversationResponseSchema)
+
+export const instagramMessageResponseSchema = z.object({
+  mid: z.string(),
+  direction: z.enum(['in', 'out']),
+  text: z.string(),
+  attachments: z.array(z.object({ type: z.string(), url: z.string().nullable() })),
+  unsupported: z.boolean(),
+  deleted: z.boolean(),
+  sentAt: z.string(),
+})
+
+export const instagramConversationDetailResponseSchema = z.object({
+  conversation: instagramConversationResponseSchema,
+  messages: z.array(instagramMessageResponseSchema),
+})

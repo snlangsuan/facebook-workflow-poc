@@ -1,11 +1,39 @@
+import crypto from 'node:crypto'
+
 import { rtdb } from '#/common/libs/firebase.lib'
 import { logger } from '#/common/libs/logger.lib'
-import { instagramConnectionRecordSchema, instagramOAuthStateSchema } from '#/features/instagram/v1/instagram.schema'
+import {
+  instagramConnectionRecordSchema,
+  instagramConversationRecordSchema,
+  instagramMessageRecordSchema,
+  instagramOAuthStateSchema,
+} from '#/features/instagram/v1/instagram.schema'
 
-import type { TInstagramConnectionRecord, TInstagramOAuthState } from '#/features/instagram/v1/instagram.type'
+import type {
+  TInstagramConnectionRecord,
+  TInstagramConversationRecord,
+  TInstagramMessageRecord,
+  TInstagramOAuthState,
+} from '#/features/instagram/v1/instagram.type'
 
 const STATE_ROOT = 'instagram_oauth_states'
 const CONNECTION_ROOT = 'instagram_connections'
+const CONVERSATION_ROOT = 'instagram_conversations'
+const MESSAGE_ROOT = 'instagram_messages'
+
+function messageKey(mid: string): string {
+  return crypto.createHash('sha256').update(mid).digest('hex')
+}
+
+async function readValue(path: string): Promise<unknown> {
+  const snapshot = await rtdb.ref(path).once('value')
+  const value: unknown = snapshot.val()
+  return value === undefined ? null : value
+}
+
+function objectValues(value: unknown): unknown[] {
+  return value && typeof value === 'object' ? Object.values(value) : []
+}
 
 function parseConnection(value: unknown): TInstagramConnectionRecord | null {
   const parsed = instagramConnectionRecordSchema.safeParse(value)
@@ -56,5 +84,56 @@ export const instagramRepository = {
 
   async deleteConnection(userId: string, igUserId: string): Promise<void> {
     await rtdb.ref(`${CONNECTION_ROOT}/${userId}/${igUserId}`).remove()
+  },
+  async findConnectionsByIgUserId(igUserId: string): Promise<TInstagramConnectionRecord[]> {
+    const users = objectValues(await readValue(CONNECTION_ROOT))
+    return users
+      .map((connections: unknown) =>
+        connections && typeof connections === 'object' && igUserId in connections
+          ? parseConnection((connections as Record<string, unknown>)[igUserId])
+          : null,
+      )
+      .filter((item): item is TInstagramConnectionRecord => item !== null)
+  },
+
+  async getConversation(igUserId: string, igsid: string): Promise<TInstagramConversationRecord | null> {
+    const parsed = instagramConversationRecordSchema.safeParse(
+      await readValue(`${CONVERSATION_ROOT}/${igUserId}/${igsid}`),
+    )
+    return parsed.success ? parsed.data : null
+  },
+
+  async listConversations(igUserId: string): Promise<TInstagramConversationRecord[]> {
+    return objectValues(await readValue(`${CONVERSATION_ROOT}/${igUserId}`))
+      .map((item: unknown) => instagramConversationRecordSchema.safeParse(item))
+      .filter((parsed) => parsed.success)
+      .map((parsed) => parsed.data)
+  },
+
+  async saveConversation(record: TInstagramConversationRecord): Promise<void> {
+    await rtdb.ref(`${CONVERSATION_ROOT}/${record.ig_user_id}/${record.igsid}`).set(record)
+  },
+
+  async getMessage(igUserId: string, igsid: string, mid: string): Promise<TInstagramMessageRecord | null> {
+    const parsed = instagramMessageRecordSchema.safeParse(
+      await readValue(`${MESSAGE_ROOT}/${igUserId}/${igsid}/${messageKey(mid)}`),
+    )
+    return parsed.success ? parsed.data : null
+  },
+
+  async listMessages(igUserId: string, igsid: string): Promise<TInstagramMessageRecord[]> {
+    return objectValues(await readValue(`${MESSAGE_ROOT}/${igUserId}/${igsid}`))
+      .map((item: unknown) => instagramMessageRecordSchema.safeParse(item))
+      .filter((parsed) => parsed.success)
+      .map((parsed) => parsed.data)
+  },
+
+  async saveMessage(record: TInstagramMessageRecord): Promise<void> {
+    await rtdb.ref(`${MESSAGE_ROOT}/${record.ig_user_id}/${record.igsid}/${messageKey(record.mid)}`).set(record)
+  },
+
+  async deleteInbox(igUserId: string): Promise<void> {
+    await rtdb.ref(`${CONVERSATION_ROOT}/${igUserId}`).remove()
+    await rtdb.ref(`${MESSAGE_ROOT}/${igUserId}`).remove()
   },
 }

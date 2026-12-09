@@ -13,7 +13,10 @@ import {
   instagramApiErrorSchema,
   instagramApiMediaListSchema,
   instagramApiMediaSchema,
+  instagramApiSentMessageSchema,
+  instagramApiUserProfileSchema,
   instagramCommentWebhookValueSchema,
+  instagramMessagingEventSchema,
   instagramLongLivedTokenResponseSchema,
   instagramProfileResponseSchema,
   instagramShortLivedTokenResponseSchema,
@@ -22,20 +25,28 @@ import {
 import type {
   IInstagramAuthorizeRequest,
   IInstagramCommentEvent,
+  IInstagramMessageEvent,
   IInstagramHttpResult,
   IInstagramSignatureResult,
   IInstagramSigningSecret,
   TInstagramApiComment,
   TInstagramApiMedia,
   TInstagramApiReply,
+  TInstagramApiUserProfile,
   TInstagramCommentResponse,
   TInstagramConnectionRecord,
   TInstagramConnectionResponse,
+  TInstagramConversationDetailResponse,
+  TInstagramConversationRecord,
+  TInstagramConversationResponse,
   TInstagramCreatedReplyResponse,
   TInstagramLongLivedTokenResponse,
   TInstagramMediaDetailResponse,
   TInstagramMediaPageResponse,
   TInstagramMediaResponse,
+  TInstagramMessageRecord,
+  TInstagramMessageResponse,
+  TInstagramMessagingEvent,
   TInstagramOAuthState,
   TInstagramProfile,
   TInstagramReplyResponse,
@@ -63,6 +74,11 @@ const MEDIA_PAGE_SIZE = '24'
 const COMMENT_PAGE_SIZE = '50'
 const COMMENTS_FIELD = 'comments'
 const EXPIRED_TOKEN_CODE = 190
+const USER_PROFILE_FIELDS = 'name,username,profile_pic'
+const REPLY_WINDOW_HOURS = 24
+const PROFILE_REFRESH_HOURS = 24
+const PREVIEW_LENGTH = 200
+const SECONDS_TIMESTAMP_LIMIT = 1e12
 
 function errorCode(error: unknown): string | undefined {
   if (typeof error === 'object' && error !== null && 'code' in error) {
@@ -175,7 +191,108 @@ function toCommentResponse(comment: TInstagramApiComment, ownUsername: string): 
 }
 
 function graphUrl(path: string, params: Record<string, string>): string {
-  return `${GRAPH_URL}/${envVariables.FACEBOOK_GRAPH_VERSION}/${path}?${new URLSearchParams(params).toString()}`
+  const query = new URLSearchParams(params).toString()
+  return `${GRAPH_URL}/${envVariables.FACEBOOK_GRAPH_VERSION}/${path}${query ? `?${query}` : ''}`
+}
+
+function webhookTimeToIso(value: number | string | undefined): string {
+  const numeric = typeof value === 'string' ? Number(value) : value
+  if (!numeric || !Number.isFinite(numeric)) {
+    return formatToIso()
+  }
+  return formatToIso(numeric < SECONDS_TIMESTAMP_LIMIT ? numeric * 1000 : numeric)
+}
+
+function previewText(record: TInstagramMessageRecord): string {
+  if (record.text) {
+    return record.text.slice(0, PREVIEW_LENGTH)
+  }
+  if (record.attachments.length > 0) {
+    return 'Sent an attachment'
+  }
+  return record.unsupported ? 'Unsupported message' : ''
+}
+
+function isProfileStale(conversation: TInstagramConversationRecord): boolean {
+  if (!conversation.profile_fetched_at) {
+    return true
+  }
+  return getUtcTime(conversation.profile_fetched_at).add(PROFILE_REFRESH_HOURS, 'hour').isBefore(getUtcTime())
+}
+
+function emptyConversation(igUserId: string, igsid: string, at: string): TInstagramConversationRecord {
+  return {
+    ig_user_id: igUserId,
+    igsid,
+    username: null,
+    name: null,
+    profile_pic: null,
+    profile_fetched_at: null,
+    last_text: '',
+    last_direction: 'in',
+    last_message_at: at,
+    last_incoming_at: null,
+    unread_count: 0,
+    updated_at: at,
+  }
+}
+
+function withMessage(
+  conversation: TInstagramConversationRecord,
+  message: TInstagramMessageRecord,
+): TInstagramConversationRecord {
+  const isLatest = !getUtcTime(message.sent_at).isBefore(getUtcTime(conversation.last_message_at))
+  const incoming = message.direction === 'in'
+  const lastIncoming =
+    incoming &&
+    (!conversation.last_incoming_at || getUtcTime(message.sent_at).isAfter(getUtcTime(conversation.last_incoming_at)))
+      ? message.sent_at
+      : conversation.last_incoming_at
+  return {
+    ...conversation,
+    last_text: isLatest ? previewText(message) : conversation.last_text,
+    last_direction: isLatest ? message.direction : conversation.last_direction,
+    last_message_at: isLatest ? message.sent_at : conversation.last_message_at,
+    last_incoming_at: lastIncoming,
+    unread_count: incoming ? conversation.unread_count + 1 : conversation.unread_count,
+    updated_at: formatToIso(),
+  }
+}
+
+function toConversationResponse(record: TInstagramConversationRecord): TInstagramConversationResponse {
+  return {
+    igsid: record.igsid,
+    username: record.username,
+    name: record.name,
+    profilePic: record.profile_pic,
+    lastText: record.last_text,
+    lastDirection: record.last_direction,
+    lastMessageAt: record.last_message_at,
+    unreadCount: record.unread_count,
+    replyWindowEndsAt: record.last_incoming_at
+      ? formatToIso(getUtcTime(record.last_incoming_at).add(REPLY_WINDOW_HOURS, 'hour').valueOf())
+      : null,
+  }
+}
+
+function toMessageResponse(record: TInstagramMessageRecord): TInstagramMessageResponse {
+  return {
+    mid: record.mid,
+    direction: record.direction,
+    text: record.text,
+    attachments: record.attachments,
+    unsupported: record.unsupported,
+    deleted: record.deleted,
+    sentAt: record.sent_at,
+  }
+}
+
+function byNewestMessage(a: TInstagramConversationRecord, b: TInstagramConversationRecord): number {
+  return getUtcTime(b.last_message_at).valueOf() - getUtcTime(a.last_message_at).valueOf()
+}
+
+function bySentAt(a: TInstagramMessageRecord, b: TInstagramMessageRecord): number {
+  return getUtcTime(a.sent_at).valueOf() - getUtcTime(b.sent_at).valueOf()
 }
 
 function toResponse(record: TInstagramConnectionRecord): TInstagramConnectionResponse {
@@ -407,7 +524,11 @@ export const instagramService = {
       return false
     }
     await instagramRepository.deleteConnection(userId, igUserId)
-    logger.info({ igUserId }, '🔌 [INSTAGRAM] account disconnected')
+    const stillConnected = await instagramRepository.findConnectionsByIgUserId(igUserId)
+    if (stillConnected.length === 0) {
+      await instagramRepository.deleteInbox(igUserId)
+    }
+    logger.info({ igUserId, inboxDeleted: stillConnected.length === 0 }, '🔌 [INSTAGRAM] account disconnected')
     return true
   },
   async getAuthorizedConnection(userId: string, igUserId: string): Promise<TInstagramConnectionRecord> {
@@ -508,5 +629,163 @@ export const instagramService = {
       }
     }
     return events
+  },
+  async getUserProfile(igsid: string, accessToken: string): Promise<TInstagramApiUserProfile | null> {
+    try {
+      const result = await requestJson(graphUrl(igsid, { fields: USER_PROFILE_FIELDS, access_token: accessToken }))
+      const parsed = instagramApiUserProfileSchema.safeParse(result.body)
+      if (!result.ok || !parsed.success) {
+        logger.warn(
+          { igsid, status: result.status, reason: describeApiError(result.body) },
+          '⚠️ [INSTAGRAM] could not read the sender profile',
+        )
+        return null
+      }
+      return parsed.data
+    } catch {
+      return null
+    }
+  },
+
+  async storeMessagingEvent(
+    igUserId: string,
+    event: TInstagramMessagingEvent,
+    accessToken: string,
+  ): Promise<IInstagramMessageEvent | null> {
+    const outgoing = event.sender.id === igUserId || event.message.is_echo === true
+    const igsid = outgoing ? event.recipient.id : event.sender.id
+    if (igsid === igUserId) {
+      return null
+    }
+    const existing = await instagramRepository.getMessage(igUserId, igsid, event.message.mid)
+    if (event.message.is_deleted) {
+      if (!existing) {
+        return null
+      }
+      await instagramRepository.saveMessage({ ...existing, text: '', attachments: [], deleted: true })
+      return { igUserId, igsid }
+    }
+    const record: TInstagramMessageRecord = {
+      mid: event.message.mid,
+      ig_user_id: igUserId,
+      igsid,
+      direction: outgoing ? 'out' : 'in',
+      text: event.message.text ?? '',
+      attachments: (event.message.attachments ?? []).map((attachment) => ({
+        type: attachment.type ?? 'file',
+        url: attachment.payload?.url ?? null,
+      })),
+      unsupported: event.message.is_unsupported ?? false,
+      deleted: false,
+      sent_at: existing?.sent_at ?? webhookTimeToIso(event.timestamp),
+    }
+    await instagramRepository.saveMessage(record)
+    if (existing) {
+      return { igUserId, igsid }
+    }
+
+    const current =
+      (await instagramRepository.getConversation(igUserId, igsid)) ?? emptyConversation(igUserId, igsid, record.sent_at)
+    let conversation = withMessage(current, record)
+    if (record.direction === 'in' && isProfileStale(conversation)) {
+      const profile = await instagramService.getUserProfile(igsid, accessToken)
+      if (profile) {
+        conversation = {
+          ...conversation,
+          username: profile.username ?? conversation.username,
+          name: profile.name ?? conversation.name,
+          profile_pic: profile.profile_pic ?? conversation.profile_pic,
+          profile_fetched_at: formatToIso(),
+        }
+      }
+    }
+    await instagramRepository.saveConversation(conversation)
+    return { igUserId, igsid }
+  },
+
+  async recordMessagingEvents(payload: TInstagramWebhookPayload): Promise<IInstagramMessageEvent[]> {
+    const changed = new Map<string, IInstagramMessageEvent>()
+    for (const entry of payload.entry) {
+      if (!entry.id || entry.messaging.length === 0) {
+        continue
+      }
+      const owners = await instagramRepository.findConnectionsByIgUserId(entry.id)
+      const owner = owners[0]
+      if (!owner) {
+        logger.warn({ igUserId: entry.id }, '⚠️ [INSTAGRAM] message for an account nobody has connected; not stored')
+        continue
+      }
+      for (const item of entry.messaging) {
+        const parsed = instagramMessagingEventSchema.safeParse(item)
+        if (!parsed.success) {
+          continue
+        }
+        const event = await instagramService.storeMessagingEvent(entry.id, parsed.data, owner.access_token)
+        if (event) {
+          changed.set(`${event.igUserId}:${event.igsid}`, event)
+        }
+      }
+    }
+    return [...changed.values()]
+  },
+
+  async listConversations(userId: string, igUserId: string): Promise<TInstagramConversationResponse[]> {
+    await instagramService.getAuthorizedConnection(userId, igUserId)
+    const records = await instagramRepository.listConversations(igUserId)
+    return records.sort(byNewestMessage).map(toConversationResponse)
+  },
+
+  async getConversationDetail(
+    userId: string,
+    igUserId: string,
+    igsid: string,
+  ): Promise<TInstagramConversationDetailResponse> {
+    await instagramService.getAuthorizedConnection(userId, igUserId)
+    const conversation = await instagramRepository.getConversation(igUserId, igsid)
+    if (!conversation) {
+      throw new ObjectNotFoundException('Conversation not found')
+    }
+    const messages = await instagramRepository.listMessages(igUserId, igsid)
+    let current = conversation
+    if (conversation.unread_count > 0) {
+      current = { ...conversation, unread_count: 0, updated_at: formatToIso() }
+      await instagramRepository.saveConversation(current)
+    }
+    return {
+      conversation: toConversationResponse(current),
+      messages: messages.sort(bySentAt).map(toMessageResponse),
+    }
+  },
+
+  async sendMessage(userId: string, igUserId: string, igsid: string, text: string): Promise<TInstagramMessageResponse> {
+    const connection = await instagramService.getAuthorizedConnection(userId, igUserId)
+    const conversation = await instagramRepository.getConversation(igUserId, igsid)
+    if (!conversation) {
+      throw new ObjectNotFoundException('Conversation not found')
+    }
+    const result = await requestJson(graphUrl(`${igUserId}/messages`, {}), {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${connection.access_token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ recipient: { id: igsid }, message: { text } }),
+    })
+    const parsed = instagramApiSentMessageSchema.safeParse(result.body)
+    if (!result.ok || !parsed.success) {
+      return rejectApiCall('send the message', result)
+    }
+    const record: TInstagramMessageRecord = {
+      mid: parsed.data.message_id,
+      ig_user_id: igUserId,
+      igsid,
+      direction: 'out',
+      text,
+      attachments: [],
+      unsupported: false,
+      deleted: false,
+      sent_at: formatToIso(),
+    }
+    await instagramRepository.saveMessage(record)
+    await instagramRepository.saveConversation(withMessage(conversation, record))
+    logger.info({ igUserId, igsid, mid: record.mid }, '✉️ [INSTAGRAM] sent a direct message')
+    return toMessageResponse(record)
   },
 }

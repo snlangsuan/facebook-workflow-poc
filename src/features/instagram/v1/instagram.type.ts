@@ -2,6 +2,7 @@ import { z } from 'zod'
 
 import {
   instagramApiCommentSchema,
+  instagramApiUserProfileSchema,
   instagramApiMediaSchema,
   instagramApiReplySchema,
   instagramAuthorizeResponseSchema,
@@ -12,6 +13,10 @@ import {
   instagramConnectionParamPayloadSchema,
   instagramConnectionRecordSchema,
   instagramConnectionResponseSchema,
+  instagramConversationDetailResponseSchema,
+  instagramConversationParamPayloadSchema,
+  instagramConversationRecordSchema,
+  instagramConversationResponseSchema,
   instagramCreatedReplyResponseSchema,
   instagramLongLivedTokenResponseSchema,
   instagramMediaDetailResponseSchema,
@@ -19,10 +24,14 @@ import {
   instagramMediaPageResponseSchema,
   instagramMediaParamPayloadSchema,
   instagramMediaResponseSchema,
+  instagramMessageRecordSchema,
+  instagramMessageResponseSchema,
+  instagramMessagingEventSchema,
   instagramOAuthStateSchema,
   instagramProfileSchema,
   instagramReplyPayloadSchema,
   instagramReplyResponseSchema,
+  instagramSendMessagePayloadSchema,
   instagramShortLivedTokenSchema,
   instagramWebhookPayloadSchema,
   instagramWebhookSummarySchema,
@@ -55,6 +64,15 @@ export type TInstagramReplyResponse = z.infer<typeof instagramReplyResponseSchem
 export type TInstagramCommentResponse = z.infer<typeof instagramCommentResponseSchema>
 export type TInstagramMediaDetailResponse = z.infer<typeof instagramMediaDetailResponseSchema>
 export type TInstagramCreatedReplyResponse = z.infer<typeof instagramCreatedReplyResponseSchema>
+export type TInstagramConversationParamPayload = z.infer<typeof instagramConversationParamPayloadSchema>
+export type TInstagramSendMessagePayload = z.infer<typeof instagramSendMessagePayloadSchema>
+export type TInstagramMessagingEvent = z.infer<typeof instagramMessagingEventSchema>
+export type TInstagramMessageRecord = z.infer<typeof instagramMessageRecordSchema>
+export type TInstagramConversationRecord = z.infer<typeof instagramConversationRecordSchema>
+export type TInstagramApiUserProfile = z.infer<typeof instagramApiUserProfileSchema>
+export type TInstagramConversationResponse = z.infer<typeof instagramConversationResponseSchema>
+export type TInstagramMessageResponse = z.infer<typeof instagramMessageResponseSchema>
+export type TInstagramConversationDetailResponse = z.infer<typeof instagramConversationDetailResponseSchema>
 
 export interface IInstagramSigningSecret {
   name: string
@@ -82,4 +100,9 @@ export interface IInstagramCommentEvent {
   igUserId: string
   mediaId: string | null
   commentId: string
+}
+
+export interface IInstagramMessageEvent {
+  igUserId: string
+  igsid: string
 }
