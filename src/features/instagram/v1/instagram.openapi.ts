@@ -28,3 +28,49 @@ export const receiveInstagramWebhookSpec = describeRoute({
     },
   },
 })
+
+export const instagramAuthorizeSpec = describeRoute({
+  tags: ['Instagram'],
+  summary: 'Create an Instagram login URL for the signed-in user',
+  responses: {
+    200: {
+      description: 'URL of the Instagram consent screen to open in the browser',
+    },
+    503: {
+      description: 'INSTAGRAM_APP_ID / INSTAGRAM_APP_SECRET are not set',
+    },
+  },
+})
+
+export const instagramCallbackSpec = describeRoute({
+  tags: ['Instagram'],
+  summary: 'OAuth callback: exchange the code for a long-lived token and save the account',
+  responses: {
+    302: {
+      description: 'Redirect back to the dashboard with the login result',
+    },
+  },
+})
+
+export const listInstagramConnectionsSpec = describeRoute({
+  tags: ['Instagram'],
+  summary: "List the signed-in user's connected Instagram accounts",
+  responses: {
+    200: {
+      description: 'Connected Instagram accounts (tokens are never returned)',
+    },
+  },
+})
+
+export const deleteInstagramConnectionSpec = describeRoute({
+  tags: ['Instagram'],
+  summary: 'Disconnect an Instagram account',
+  responses: {
+    200: {
+      description: 'Account disconnected',
+    },
+    404: {
+      description: 'Account not connected for this user',
+    },
+  },
+})

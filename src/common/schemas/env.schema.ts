@@ -31,6 +31,10 @@ export const envSchema = z.object({
   INSTAGRAM_APP_ID: z.string().optional(),
   INSTAGRAM_APP_SECRET: z.string().optional(),
   INSTAGRAM_VERIFY_TOKEN: z.string().optional(),
+  INSTAGRAM_REDIRECT_URI: z.string().optional(),
+  INSTAGRAM_SCOPE: z
+    .string()
+    .default('instagram_business_basic,instagram_business_manage_messages,instagram_business_manage_comments'),
   GEMINI_API_KEY: z.string().optional(),
   GEMINI_MODEL: z.string().default('gemini-2.5-flash'),
   GEMINI_DEFAULT_PERSONA: z

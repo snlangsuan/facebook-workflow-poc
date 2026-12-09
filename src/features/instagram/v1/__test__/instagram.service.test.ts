@@ -1,21 +1,12 @@
 import crypto from 'node:crypto'
 
-import { describe, expect, test } from 'bun:test'
+import { beforeEach, describe, expect, test } from 'bun:test'
 
 import type { TInstagramWebhookPayload } from '#/features/instagram/v1/instagram.type'
 
-Object.assign(process.env, {
-  NODE_ENV: 'test',
-  BASE_URL: 'https://example.test',
-  GOOGLE_PROJECT_ID: 'test-project',
-  GOOGLE_AUTH_CLIENT_EMAIL: 'test@example.test',
-  GOOGLE_AUTH_PRIVATE_KEY: 'test-key',
-  FACEBOOK_APP_SECRET: 'facebook-test-secret',
-  INSTAGRAM_APP_SECRET: 'instagram-test-secret',
-  INSTAGRAM_VERIFY_TOKEN: 'instagram-test-verify-token',
-})
-
 const { instagramService } = await import('#/features/instagram/v1/instagram.service')
+const { fakeRtdb } = await import('~/__test__/setup')
+const { stubInstagramApi } = await import('~/__test__/helpers/instagram-api')
 
 function sign(body: string, secret: string): string {
   return `sha256=${crypto.createHmac('sha256', secret).update(body).digest('hex')}`
@@ -133,5 +124,171 @@ describe('instagramService.summarizeWebhook', () => {
     const summary = instagramService.summarizeWebhook({ object: 'instagram', entry: [] })
     expect(summary.entries).toBe(0)
     expect(summary.events).toHaveLength(0)
+  })
+})
+
+describe('instagramService.summarizeWebhook (Instagram Login comment shape)', () => {
+  test('reads field and value placed directly on the entry', () => {
+    const summary = instagramService.summarizeWebhook({
+      object: 'instagram',
+      entry: [{ id: '178', field: 'comments', value: { id: 'c1' }, messaging: [], changes: [] }],
+    })
+    expect(summary.events).toEqual(['comments@178'])
+  })
+})
+
+describe('instagramService login flow', () => {
+  beforeEach(() => {
+    fakeRtdb.reset()
+  })
+
+  test('buildAuthorizeUrl targets the Instagram consent screen with every required parameter', () => {
+    const url = new URL(instagramService.buildAuthorizeUrl('state-123'))
+    expect(url.origin + url.pathname).toBe('https://www.instagram.com/oauth/authorize')
+    expect(url.searchParams.get('client_id')).toBe('ig-test-app-id')
+    expect(url.searchParams.get('redirect_uri')).toBe('https://example.test/demo/api/v1/instagram/callback')
+    expect(url.searchParams.get('response_type')).toBe('code')
+    expect(url.searchParams.get('scope')).toBe(
+      'instagram_business_basic,instagram_business_manage_messages,instagram_business_manage_comments',
+    )
+    expect(url.searchParams.get('state')).toBe('state-123')
+    expect(url.searchParams.get('force_reauth')).toBe('true')
+  })
+
+  test('createAuthorizeUrl stores a one-time state bound to the user', async () => {
+    const url = new URL(await instagramService.createAuthorizeUrl('user-a'))
+    const state = url.searchParams.get('state') ?? ''
+    expect(state).toHaveLength(36)
+
+    const first = await instagramService.resolveCallbackState(state)
+    expect(first?.user_id).toBe('user-a')
+    expect(await instagramService.resolveCallbackState(state)).toBeNull()
+  })
+
+  test('resolveCallbackState rejects an unknown state', async () => {
+    expect(await instagramService.resolveCallbackState('does-not-exist')).toBeNull()
+  })
+
+  test('resolveCallbackState rejects a state older than 10 minutes', async () => {
+    await fakeRtdb.ref('instagram_oauth_states/old').set({ user_id: 'user-a', created_at: '2020-01-01T00:00:00.000Z' })
+    expect(await instagramService.resolveCallbackState('old')).toBeNull()
+  })
+
+  test('exchangeCodeForShortLivedToken sends the code and secret, strips #_ and unwraps data[]', async () => {
+    const api = stubInstagramApi()
+    try {
+      const token = await instagramService.exchangeCodeForShortLivedToken('abc123#_')
+      expect(token.access_token).toBe('short-lived-token')
+      expect(token.permissions).toHaveLength(3)
+      const body = new URLSearchParams(api.calls[0]?.body)
+      expect(api.calls[0]?.method).toBe('POST')
+      expect(body.get('code')).toBe('abc123')
+      expect(body.get('client_secret')).toBe('instagram-test-secret')
+      expect(body.get('grant_type')).toBe('authorization_code')
+      expect(body.get('redirect_uri')).toBe('https://example.test/demo/api/v1/instagram/callback')
+    } finally {
+      api.restore()
+    }
+  })
+
+  test('exchangeCodeForShortLivedToken accepts an unwrapped response', async () => {
+    const api = stubInstagramApi({
+      shortLived: { status: 200, body: { access_token: 'flat-token', user_id: 1020, permissions: ['a', 'b'] } },
+    })
+    try {
+      const token = await instagramService.exchangeCodeForShortLivedToken('abc')
+      expect(token.access_token).toBe('flat-token')
+      expect(token.user_id).toBe('1020')
+      expect(token.permissions).toEqual(['a', 'b'])
+    } finally {
+      api.restore()
+    }
+  })
+
+  test('exchangeCodeForShortLivedToken surfaces the Instagram error message', async () => {
+    const api = stubInstagramApi({
+      shortLived: {
+        status: 400,
+        body: {
+          error_type: 'OAuthException',
+          code: 400,
+          error_message: 'Matching code was not found or was already used',
+        },
+      },
+    })
+    try {
+      await expect(instagramService.exchangeCodeForShortLivedToken('used')).rejects.toThrow(
+        'Matching code was not found or was already used',
+      )
+    } finally {
+      api.restore()
+    }
+  })
+
+  test('completeLogin saves the account, subscribes webhooks and never returns the token', async () => {
+    const api = stubInstagramApi()
+    try {
+      const connection = await instagramService.completeLogin('user-a', 'abc')
+      expect(connection.igUserId).toBe('17841400000000001')
+      expect(connection.username).toBe('demo_shop')
+      expect(connection.subscribed).toBe(true)
+      expect(JSON.stringify(connection)).not.toContain('long-lived-token')
+
+      const subscribeCall = api.calls.find((call) => call.url.includes('/subscribed_apps'))
+      expect(subscribeCall?.method).toBe('POST')
+      expect(subscribeCall?.url).toContain('/v25.0/17841400000000001/subscribed_apps')
+      expect(subscribeCall?.url).toContain('subscribed_fields=comments%2Cmessages')
+
+      const stored = fakeRtdb.dump() as Record<string, Record<string, Record<string, { access_token: string }>>>
+      expect(stored.instagram_connections?.['user-a']?.['17841400000000001']?.access_token).toBe('long-lived-token')
+    } finally {
+      api.restore()
+    }
+  })
+
+  test('completeLogin still saves the account when the webhook subscription fails', async () => {
+    const api = stubInstagramApi({
+      subscribe: { status: 400, body: { error: { message: 'Webhooks not configured', code: 100 } } },
+    })
+    try {
+      const connection = await instagramService.completeLogin('user-a', 'abc')
+      expect(connection.subscribed).toBe(false)
+      expect(await instagramService.listConnections('user-a')).toHaveLength(1)
+    } finally {
+      api.restore()
+    }
+  })
+
+  test('completeLogin keeps the original connection date on reconnect', async () => {
+    const api = stubInstagramApi()
+    try {
+      await fakeRtdb.ref('instagram_connections/user-a/17841400000000001').set({
+        user_id: 'user-a',
+        ig_user_id: '17841400000000001',
+        username: 'old_name',
+        access_token: 'old-token',
+        token_expires_at: '2020-03-01T00:00:00.000Z',
+        created_at: '2020-01-01T00:00:00.000Z',
+        updated_at: '2020-01-01T00:00:00.000Z',
+      })
+      const connection = await instagramService.completeLogin('user-a', 'abc')
+      expect(connection.createdAt).toBe('2020-01-01T00:00:00.000Z')
+      expect(connection.username).toBe('demo_shop')
+    } finally {
+      api.restore()
+    }
+  })
+
+  test('listConnections and disconnect are scoped to the user', async () => {
+    const api = stubInstagramApi()
+    try {
+      await instagramService.completeLogin('user-a', 'abc')
+      expect(await instagramService.listConnections('user-b')).toHaveLength(0)
+      expect(await instagramService.disconnect('user-b', '17841400000000001')).toBe(false)
+      expect(await instagramService.disconnect('user-a', '17841400000000001')).toBe(true)
+      expect(await instagramService.listConnections('user-a')).toHaveLength(0)
+    } finally {
+      api.restore()
+    }
   })
 })

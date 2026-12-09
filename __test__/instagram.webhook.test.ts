@@ -3,17 +3,6 @@ import crypto from 'node:crypto'
 import { describe, expect, test } from 'bun:test'
 import { Hono } from 'hono'
 
-Object.assign(process.env, {
-  NODE_ENV: 'test',
-  BASE_URL: 'https://example.test',
-  GOOGLE_PROJECT_ID: 'test-project',
-  GOOGLE_AUTH_CLIENT_EMAIL: 'test@example.test',
-  GOOGLE_AUTH_PRIVATE_KEY: 'test-key',
-  FACEBOOK_APP_SECRET: 'facebook-test-secret',
-  INSTAGRAM_APP_SECRET: 'instagram-test-secret',
-  INSTAGRAM_VERIFY_TOKEN: 'instagram-test-verify-token',
-})
-
 const { instagramRouter } = await import('#/infrastructure/http/routes/v1/instagram.route')
 
 const app = new Hono()
@@ -112,6 +101,31 @@ describe('POST /demo/api/v1/instagram/webhook (event delivery)', () => {
 
   test('rejects a signed Facebook Page event with 400', async () => {
     const body = JSON.stringify({ object: 'page', entry: [] })
+    const res = await postWebhook(body, sign(body, 'instagram-test-secret'))
+    expect(res.status).toBe(400)
+  })
+})
+
+describe('POST /demo/api/v1/instagram/webhook (Instagram Login payload shapes)', () => {
+  test('accepts a comment with field and value on the entry', async () => {
+    const body = JSON.stringify({
+      object: 'instagram',
+      entry: [{ id: '178', time: '1765000000', field: 'comments', value: { id: 'c1', text: 'hi' } }],
+    })
+    const res = await postWebhook(body, sign(body, 'instagram-test-secret'))
+    expect(res.status).toBe(200)
+  })
+
+  test('accepts a payload wrapped in an array', async () => {
+    const body = JSON.stringify([
+      { object: 'instagram', entry: [{ id: '178', messaging: [{ sender: { id: '1' }, message: { mid: 'm' } }] }] },
+    ])
+    const res = await postWebhook(body, sign(body, 'instagram-test-secret'))
+    expect(res.status).toBe(200)
+  })
+
+  test('rejects an empty array', async () => {
+    const body = '[]'
     const res = await postWebhook(body, sign(body, 'instagram-test-secret'))
     expect(res.status).toBe(400)
   })
