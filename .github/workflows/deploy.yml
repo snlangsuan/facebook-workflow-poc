@@ -82,6 +82,9 @@ jobs:
           echo "FACEBOOK_APP_SECRET=${FACEBOOK_APP_SECRET}" >> .env
           echo "FACEBOOK_VERIFY_TOKEN=${FACEBOOK_VERIFY_TOKEN}" >> .env
           echo "FACEBOOK_GRAPH_VERSION=${FACEBOOK_GRAPH_VERSION:-v25.0}" >> .env
+          echo "INSTAGRAM_APP_ID=${INSTAGRAM_APP_ID}" >> .env
+          echo "INSTAGRAM_APP_SECRET=${INSTAGRAM_APP_SECRET}" >> .env
+          echo "INSTAGRAM_VERIFY_TOKEN=${INSTAGRAM_VERIFY_TOKEN}" >> .env
           echo "GEMINI_API_KEY=${GEMINI_API_KEY}" >> .env
           echo "GEMINI_MODEL=${GEMINI_MODEL:-gemini-2.5-flash}" >> .env
         env:
@@ -99,6 +102,9 @@ jobs:
           FACEBOOK_APP_SECRET: ${{ secrets.FACEBOOK_APP_SECRET }}
           FACEBOOK_VERIFY_TOKEN: ${{ secrets.FACEBOOK_VERIFY_TOKEN }}
           FACEBOOK_GRAPH_VERSION: ${{ secrets.FACEBOOK_GRAPH_VERSION }}
+          INSTAGRAM_APP_ID: ${{ secrets.INSTAGRAM_APP_ID }}
+          INSTAGRAM_APP_SECRET: ${{ secrets.INSTAGRAM_APP_SECRET }}
+          INSTAGRAM_VERIFY_TOKEN: ${{ secrets.INSTAGRAM_VERIFY_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
 
