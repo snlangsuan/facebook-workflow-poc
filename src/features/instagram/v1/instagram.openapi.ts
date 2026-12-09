@@ -74,3 +74,60 @@ export const deleteInstagramConnectionSpec = describeRoute({
     },
   },
 })
+
+export const listInstagramMediaSpec = describeRoute({
+  tags: ['Instagram'],
+  summary: "List a connected account's posts (newest first, 24 per page)",
+  responses: {
+    200: {
+      description: 'Posts and the cursor for the next page',
+    },
+    400: {
+      description: 'Instagram refused the request',
+    },
+    401: {
+      description: 'Not signed in, or the Instagram login expired',
+    },
+    404: {
+      description: 'Account not connected for this user',
+    },
+  },
+})
+
+export const getInstagramMediaSpec = describeRoute({
+  tags: ['Instagram'],
+  summary: 'Get a post with its latest comments and their replies',
+  responses: {
+    200: {
+      description: 'The post and up to 50 top-level comments, newest first',
+    },
+    400: {
+      description: 'Instagram refused the request',
+    },
+    401: {
+      description: 'Not signed in, or the Instagram login expired',
+    },
+    404: {
+      description: 'Account not connected for this user',
+    },
+  },
+})
+
+export const replyToInstagramCommentSpec = describeRoute({
+  tags: ['Instagram'],
+  summary: 'Reply to a comment as the connected account',
+  responses: {
+    201: {
+      description: 'Reply posted; returns the new comment id',
+    },
+    400: {
+      description: 'Empty message, or Instagram refused the reply (for example a hidden comment)',
+    },
+    401: {
+      description: 'Not signed in, or the Instagram login expired',
+    },
+    404: {
+      description: 'Account not connected for this user',
+    },
+  },
+})
