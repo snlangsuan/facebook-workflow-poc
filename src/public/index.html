@@ -988,6 +988,7 @@
     }
 
     function renderInstagramComment(c, isReply) {
+      const authorLabel = c.username ? `@${c.username}` : 'Instagram user';
       const fallbackAvatar = `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(c.username || 'IG')}`;
       const avatar = c.isOwn ? (safeHttpsUrl(activeInstagram.profilePictureUrl) || fallbackAvatar) : fallbackAvatar;
       const ownTag = c.isOwn
@@ -1010,7 +1011,7 @@
             <div class="flex-1 min-w-0">
               <div class="flex justify-between items-center gap-2">
                 <div class="flex items-center gap-2 min-w-0">
-                  <span class="text-xs font-semibold text-slate-300 truncate">@${escapeHtml(c.username || 'unknown')}</span>
+                  <span ${c.username ? '' : 'title="Instagram did not share this commenter\'s username"'} class="text-xs font-semibold ${c.username ? 'text-slate-300' : 'text-slate-400 italic'} truncate">${escapeHtml(authorLabel)}</span>
                   ${ownTag}
                   ${hiddenTag}
                 </div>
@@ -1023,7 +1024,7 @@
               </div>
               ${canReply ? `
               <div id="ig-reply-box-${id}" class="hidden mt-2 flex gap-2">
-                <input id="ig-reply-input-${id}" maxlength="2200" class="flex-1 h-8 bg-black/25 border border-slate-800/80 rounded-lg px-3 text-xs text-slate-200 focus:outline-none focus:border-pink-500/50 transition-colors" placeholder="Reply to @${escapeHtml(c.username || 'unknown')}…" onkeydown="if(event.key==='Enter')submitInstagramReply('${id}')">
+                <input id="ig-reply-input-${id}" maxlength="2200" class="flex-1 h-8 bg-black/25 border border-slate-800/80 rounded-lg px-3 text-xs text-slate-200 focus:outline-none focus:border-pink-500/50 transition-colors" placeholder="Reply to ${escapeHtml(authorLabel)}…" onkeydown="if(event.key==='Enter')submitInstagramReply('${id}')">
                 <button onclick="submitInstagramReply('${id}')" class="h-8 px-3 bg-pink-600 hover:bg-pink-500 rounded-lg text-xs font-medium text-white transition-colors flex-shrink-0">Send</button>
               </div>` : ''}
             </div>

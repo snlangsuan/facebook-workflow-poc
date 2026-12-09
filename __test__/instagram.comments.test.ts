@@ -334,3 +334,210 @@ describe('comment webhooks reach the dashboard live', () => {
     expect((await instagramService.listOwnedAccountIds('nobody')).size).toBe(0)
   })
 })
+
+describe('comment authors and duplicate replies', () => {
+  interface ICommentBody {
+    id: string
+    username: string
+    isOwn: boolean
+    replies: Array<{ id: string; username: string; isOwn: boolean }>
+  }
+
+  async function openPost(): Promise<ICommentBody[]> {
+    const res = await app.request(`${BASE}/connections/${IG_ID}/media/${MEDIA_ID}`, { headers: auth('token-user-a') })
+    expect(res.status).toBe(200)
+    return ((await res.json()) as { comments: ICommentBody[] }).comments
+  }
+
+  function signedComment(value: Record<string, unknown>, igUserId: string = IG_ID): RequestInit {
+    const body = JSON.stringify({ object: 'instagram', entry: [{ id: igUserId, time: 1, field: 'comments', value }] })
+    const signature = crypto.createHmac('sha256', 'instagram-test-secret').update(body).digest('hex')
+    return {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-hub-signature-256': `sha256=${signature}` },
+      body,
+    }
+  }
+
+  test("the account's own replies are not listed again as top-level comments", async () => {
+    const api = stubInstagramApi({
+      comments: {
+        status: 200,
+        body: {
+          data: [
+            { id: '301', text: 'Hi', timestamp: '2026-12-09T09:29:15+0000', username: 'demo_shop' },
+            {
+              id: '303',
+              text: 'second',
+              timestamp: '2026-12-09T09:30:00+0000',
+              username: 'demo_shop',
+              parent_id: '200',
+            },
+            {
+              id: '200',
+              text: 'Nice',
+              timestamp: '2026-12-09T09:28:59+0000',
+              username: 'fan_one',
+              replies: {
+                data: [
+                  { id: '301', text: 'Hi', timestamp: '2026-12-09T09:29:15+0000' },
+                  { id: '303', text: 'second', timestamp: '2026-12-09T09:30:00+0000' },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    })
+    try {
+      const comments = await openPost()
+      expect(comments.map((c) => c.id)).toEqual(['200'])
+      expect(comments[0]?.username).toBe('fan_one')
+      expect(comments[0]?.replies).toEqual([
+        expect.objectContaining({ id: '301', username: 'demo_shop', isOwn: true }),
+        expect.objectContaining({ id: '303', username: 'demo_shop', isOwn: true }),
+      ])
+    } finally {
+      api.restore()
+    }
+  })
+
+  test('uses from{id,username} when username is missing, and from.id to recognise the account', async () => {
+    const api = stubInstagramApi({
+      comments: {
+        status: 200,
+        body: {
+          data: [
+            {
+              id: '200',
+              text: 'Nice',
+              from: { id: '555', username: 'fan_one' },
+              replies: { data: [{ id: '301', text: 'Thanks', from: { id: IG_ID } }] },
+            },
+          ],
+        },
+      },
+    })
+    try {
+      const [comment] = await openPost()
+      expect(comment).toMatchObject({ username: 'fan_one', isOwn: false })
+      expect(comment?.replies[0]).toMatchObject({ username: 'demo_shop', isOwn: true })
+      const fields = new URL(api.calls.find((c) => c.url.includes('/comments'))?.url ?? '').searchParams.get('fields')
+      expect(fields).toContain('from{id,username}')
+      expect(fields).toContain('parent_id')
+    } finally {
+      api.restore()
+    }
+  })
+
+  test('falls back to the usernames remembered from comment webhooks', async () => {
+    const webhook = await app.request(
+      `${BASE}/webhook`,
+      signedComment({ id: '200', text: 'Nice', from: { id: '555', username: 'fan_one' }, media: { id: MEDIA_ID } }),
+    )
+    expect(webhook.status).toBe(200)
+    const api = stubInstagramApi({
+      comments: {
+        status: 200,
+        body: {
+          data: [
+            { id: '200', text: 'Nice' },
+            { id: '201', text: 'no name anywhere' },
+          ],
+        },
+      },
+    })
+    try {
+      const comments = await openPost()
+      expect(comments.map((c) => [c.id, c.username])).toEqual([
+        ['200', 'fan_one'],
+        ['201', ''],
+      ])
+    } finally {
+      api.restore()
+    }
+  })
+
+  test('does not remember commenters for an account nobody has connected', async () => {
+    await app.request(
+      `${BASE}/webhook`,
+      signedComment({ id: '200', from: { id: '555', username: 'fan_one' } }, '17841400000000999'),
+    )
+    expect((fakeRtdb.dump() as Record<string, unknown>).instagram_comment_authors).toBeUndefined()
+  })
+
+  test('a reply sent from the dashboard shows as the account even when Instagram omits its author', async () => {
+    const api = stubInstagramApi({
+      reply: { status: 200, body: { id: '17900000000000099' } },
+      comments: {
+        status: 200,
+        body: {
+          data: [
+            {
+              id: COMMENT_ID,
+              text: 'Is this available?',
+              username: 'fan_one',
+              replies: { data: [{ id: '17900000000000099', text: 'Yes!' }] },
+            },
+          ],
+        },
+      },
+    })
+    try {
+      expect((await postReply('token-user-a', 'Yes!')).status).toBe(201)
+      const [comment] = await openPost()
+      expect(comment?.replies[0]).toMatchObject({ username: 'demo_shop', isOwn: true })
+    } finally {
+      api.restore()
+    }
+  })
+
+  test('retries with the basic fields if Instagram refuses the detailed ones', async () => {
+    let commentCalls = 0
+    const api = stubInstagramApi()
+    api.restore()
+    const spy = spyOn(globalThis, 'fetch').mockImplementation((async (
+      input: string | URL | Request,
+    ): Promise<Response> => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith('/comments')) {
+        commentCalls += 1
+        if (url.searchParams.get('fields')?.includes('from{')) {
+          return Response.json(
+            { error: { message: '(#100) Tried accessing nonexisting field (from)', code: 100 } },
+            { status: 400 },
+          )
+        }
+        return Response.json({ data: [{ id: '200', text: 'Nice', username: 'fan_one' }] })
+      }
+      return Response.json({ id: MEDIA_ID, caption: 'x', media_type: 'IMAGE' })
+    }) as typeof fetch)
+    try {
+      const comments = await openPost()
+      expect(commentCalls).toBe(2)
+      expect(comments[0]?.username).toBe('fan_one')
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  test('other Instagram errors are not retried', async () => {
+    const api = stubInstagramApi({
+      comments: { status: 400, body: { error: { message: 'Application request limit reached', code: 4 } } },
+    })
+    try {
+      const res = await app.request(`${BASE}/connections/${IG_ID}/media/${MEDIA_ID}`, { headers: auth('token-user-a') })
+      expect(res.status).toBe(400)
+      expect(api.calls.filter((c) => c.url.includes('/comments'))).toHaveLength(1)
+    } finally {
+      api.restore()
+    }
+  })
+
+  test('remembered commenters are deleted when the last user disconnects', async () => {
+    await app.request(`${BASE}/webhook`, signedComment({ id: '200', from: { id: '555', username: 'fan_one' } }))
+    expect(await instagramService.disconnect('user-a', IG_ID)).toBe(true)
+    const stored = fakeRtdb.dump() as Record<string, Record<string, unknown> | undefined>
+    expect(stored.instagram_comment_authors?.[IG_ID]).toBeUndefined()
+  })
+})

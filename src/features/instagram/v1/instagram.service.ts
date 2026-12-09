@@ -24,8 +24,10 @@ import {
 
 import type {
   IInstagramAuthorizeRequest,
+  IInstagramCommentAuthorContext,
   IInstagramCommentEvent,
   IInstagramMessageEvent,
+  IInstagramResolvedAuthor,
   IInstagramHttpResult,
   IInstagramSignatureResult,
   IInstagramSigningSecret,
@@ -33,6 +35,7 @@ import type {
   TInstagramApiMedia,
   TInstagramApiReply,
   TInstagramApiUserProfile,
+  TInstagramCommentAuthorRecord,
   TInstagramCommentResponse,
   TInstagramConnectionRecord,
   TInstagramConnectionResponse,
@@ -70,6 +73,10 @@ const CALLBACK_PATH = '/demo/api/v1/instagram/callback'
 const MEDIA_FIELDS = 'id,caption,media_type,media_url,thumbnail_url,permalink,timestamp,comments_count,like_count'
 const REPLY_FIELDS = 'id,text,timestamp,username,like_count,hidden'
 const COMMENT_FIELDS = `${REPLY_FIELDS},replies{${REPLY_FIELDS}}`
+const DETAILED_REPLY_FIELDS = `${REPLY_FIELDS},from{id,username},parent_id`
+const DETAILED_COMMENT_FIELDS = `${DETAILED_REPLY_FIELDS},replies{${DETAILED_REPLY_FIELDS}}`
+const INVALID_PARAMETER_CODE = 100
+const NUMERIC_ID = /^\d+$/
 const MEDIA_PAGE_SIZE = '24'
 const COMMENT_PAGE_SIZE = '50'
 const COMMENTS_FIELD = 'comments'
@@ -169,25 +176,59 @@ function toMediaResponse(media: TInstagramApiMedia): TInstagramMediaResponse {
   }
 }
 
-function toReplyResponse(reply: TInstagramApiReply, ownUsername: string): TInstagramReplyResponse {
-  const username = reply.username ?? ''
+function directUsername(item: TInstagramApiReply): string {
+  return item.username || item.from?.username || ''
+}
+
+function resolveAuthor(item: TInstagramApiReply, context: IInstagramCommentAuthorContext): IInstagramResolvedAuthor {
+  const cached = context.cachedAuthors.get(item.id)
+  const username = directUsername(item) || context.knownUsernames.get(item.id) || cached?.username || ''
+  const fromId = item.from?.id ?? cached?.from_id ?? null
+  const isOwn = fromId === context.igUserId || (username !== '' && username === context.ownUsername)
+  return { username: username || (isOwn ? context.ownUsername : ''), isOwn }
+}
+
+function toReplyResponse(reply: TInstagramApiReply, context: IInstagramCommentAuthorContext): TInstagramReplyResponse {
+  const author = resolveAuthor(reply, context)
   return {
     id: reply.id,
     text: reply.text ?? '',
-    username,
+    username: author.username,
     timestamp: reply.timestamp ?? null,
     likeCount: reply.like_count ?? 0,
     hidden: reply.hidden ?? false,
-    isOwn: username !== '' && username === ownUsername,
+    isOwn: author.isOwn,
   }
 }
 
-function toCommentResponse(comment: TInstagramApiComment, ownUsername: string): TInstagramCommentResponse {
+function toCommentResponse(
+  comment: TInstagramApiComment,
+  context: IInstagramCommentAuthorContext,
+): TInstagramCommentResponse {
   const replies = [...(comment.replies?.data ?? [])].sort(byOldestFirst)
   return {
-    ...toReplyResponse(comment, ownUsername),
-    replies: replies.map((reply) => toReplyResponse(reply, ownUsername)),
+    ...toReplyResponse(comment, context),
+    replies: replies.map((reply) => toReplyResponse(reply, context)),
   }
+}
+
+function commentWebhookValues(payload: TInstagramWebhookPayload): Array<{ igUserId: string; value: unknown }> {
+  const values: Array<{ igUserId: string; value: unknown }> = []
+  for (const entry of payload.entry) {
+    if (!entry.id) {
+      continue
+    }
+    const igUserId = entry.id
+    for (const change of entry.changes) {
+      if (change.field === COMMENTS_FIELD) {
+        values.push({ igUserId, value: change.value })
+      }
+    }
+    if (entry.field === COMMENTS_FIELD) {
+      values.push({ igUserId, value: entry.value })
+    }
+  }
+  return values
 }
 
 function graphUrl(path: string, params: Record<string, string>): string {
@@ -526,7 +567,7 @@ export const instagramService = {
     await instagramRepository.deleteConnection(userId, igUserId)
     const stillConnected = await instagramRepository.findConnectionsByIgUserId(igUserId)
     if (stillConnected.length === 0) {
-      await instagramRepository.deleteInbox(igUserId)
+      await instagramRepository.deleteAccountData(igUserId)
     }
     logger.info({ igUserId, inboxDeleted: stillConnected.length === 0 }, '🔌 [INSTAGRAM] account disconnected')
     return true
@@ -567,13 +608,7 @@ export const instagramService = {
     const connection = await instagramService.getAuthorizedConnection(userId, igUserId)
     const [mediaResult, commentsResult] = await Promise.all([
       requestJson(graphUrl(mediaId, { fields: MEDIA_FIELDS, access_token: connection.access_token })),
-      requestJson(
-        graphUrl(`${mediaId}/comments`, {
-          fields: COMMENT_FIELDS,
-          limit: COMMENT_PAGE_SIZE,
-          access_token: connection.access_token,
-        }),
-      ),
+      instagramService.fetchComments(mediaId, connection.access_token),
     ])
     const media = instagramApiMediaSchema.safeParse(mediaResult.body)
     if (!mediaResult.ok || !media.success) {
@@ -583,11 +618,49 @@ export const instagramService = {
     if (!commentsResult.ok || !comments.success) {
       return rejectApiCall('load the comments', commentsResult)
     }
+    const all = comments.data.data
+    const replies = all.flatMap((comment) => comment.replies?.data ?? [])
+    const replyIds = new Set(replies.map((reply) => reply.id))
+    const knownUsernames = new Map<string, string>()
+    for (const item of [...all, ...replies]) {
+      const username = directUsername(item)
+      if (username) {
+        knownUsernames.set(item.id, username)
+      }
+    }
+    const unresolved = [...all, ...replies].filter((item) => !knownUsernames.has(item.id) || !item.from?.id)
+    const cachedAuthors = new Map<string, TInstagramCommentAuthorRecord>()
+    const cached = await Promise.all(unresolved.map((item) => instagramRepository.getCommentAuthor(igUserId, item.id)))
+    for (const record of cached) {
+      if (record) {
+        cachedAuthors.set(record.comment_id, record)
+      }
+    }
+    const context: IInstagramCommentAuthorContext = {
+      igUserId,
+      ownUsername: connection.username,
+      knownUsernames,
+      cachedAuthors,
+    }
+    const topLevel = all.filter((comment) => !comment.parent_id && !replyIds.has(comment.id))
     return {
       media: toMediaResponse(media.data),
-      comments: comments.data.data.map((comment) => toCommentResponse(comment, connection.username)),
+      comments: topLevel.map((comment) => toCommentResponse(comment, context)),
       hasMoreComments: Boolean(comments.data.paging?.next),
     }
+  },
+
+  async fetchComments(mediaId: string, accessToken: string): Promise<IInstagramHttpResult> {
+    const params = { limit: COMMENT_PAGE_SIZE, access_token: accessToken }
+    const detailed = await requestJson(graphUrl(`${mediaId}/comments`, { ...params, fields: DETAILED_COMMENT_FIELDS }))
+    if (detailed.ok || apiErrorCode(detailed.body) !== INVALID_PARAMETER_CODE) {
+      return detailed
+    }
+    logger.warn(
+      { reason: describeApiError(detailed.body) },
+      '⚠️ [INSTAGRAM] detailed comment fields refused; retrying with the basic fields',
+    )
+    return requestJson(graphUrl(`${mediaId}/comments`, { ...params, fields: COMMENT_FIELDS }))
   },
 
   async replyToComment(
@@ -605,30 +678,54 @@ export const instagramService = {
     if (!result.ok || !parsed.success) {
       return rejectApiCall('post the reply', result)
     }
+    await instagramRepository.saveCommentAuthor({
+      comment_id: parsed.data.id,
+      ig_user_id: igUserId,
+      from_id: igUserId,
+      username: connection.username,
+      created_at: formatToIso(),
+    })
     logger.info({ igUserId, commentId, replyId: parsed.data.id }, '💬 [INSTAGRAM] replied to a comment')
     return { id: parsed.data.id }
   },
 
   extractCommentEvents(payload: TInstagramWebhookPayload): IInstagramCommentEvent[] {
     const events: IInstagramCommentEvent[] = []
-    for (const entry of payload.entry) {
-      if (!entry.id) {
-        continue
-      }
-      const values: unknown[] = entry.changes
-        .filter((change) => change.field === COMMENTS_FIELD)
-        .map((change) => change.value)
-      if (entry.field === COMMENTS_FIELD) {
-        values.push(entry.value)
-      }
-      for (const value of values) {
-        const parsed = instagramCommentWebhookValueSchema.safeParse(value)
-        if (parsed.success) {
-          events.push({ igUserId: entry.id, mediaId: parsed.data.media?.id ?? null, commentId: parsed.data.id })
-        }
+    for (const { igUserId, value } of commentWebhookValues(payload)) {
+      const parsed = instagramCommentWebhookValueSchema.safeParse(value)
+      if (parsed.success) {
+        events.push({ igUserId, mediaId: parsed.data.media?.id ?? null, commentId: parsed.data.id })
       }
     }
     return events
+  },
+
+  async rememberCommentAuthors(payload: TInstagramWebhookPayload): Promise<number> {
+    let saved = 0
+    const connected = new Map<string, boolean>()
+    for (const { igUserId, value } of commentWebhookValues(payload)) {
+      const parsed = instagramCommentWebhookValueSchema.safeParse(value)
+      const username = parsed.success ? parsed.data.from?.username : undefined
+      if (!parsed.success || !username || !NUMERIC_ID.test(parsed.data.id)) {
+        continue
+      }
+      if (!connected.has(igUserId)) {
+        const owners = await instagramRepository.findConnectionsByIgUserId(igUserId)
+        connected.set(igUserId, owners.length > 0)
+      }
+      if (!connected.get(igUserId)) {
+        continue
+      }
+      await instagramRepository.saveCommentAuthor({
+        comment_id: parsed.data.id,
+        ig_user_id: igUserId,
+        from_id: parsed.data.from?.id ?? null,
+        username,
+        created_at: formatToIso(),
+      })
+      saved += 1
+    }
+    return saved
   },
   async getUserProfile(igsid: string, accessToken: string): Promise<TInstagramApiUserProfile | null> {
     try {
