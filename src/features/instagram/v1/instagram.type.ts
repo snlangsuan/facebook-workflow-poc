@@ -41,6 +41,11 @@ export interface IInstagramSignatureResult {
   matchedSecret?: string
 }
 
+export interface IInstagramAuthorizeRequest {
+  url: string
+  state: string
+}
+
 export interface IInstagramHttpResult {
   ok: boolean
   status: number

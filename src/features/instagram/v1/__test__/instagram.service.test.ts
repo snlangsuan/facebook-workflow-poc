@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
 
-import { beforeEach, describe, expect, test } from 'bun:test'
+import { beforeEach, describe, expect, spyOn, test } from 'bun:test'
 
 import type { TInstagramWebhookPayload } from '#/features/instagram/v1/instagram.type'
 
@@ -156,9 +156,10 @@ describe('instagramService login flow', () => {
   })
 
   test('createAuthorizeUrl stores a one-time state bound to the user', async () => {
-    const url = new URL(await instagramService.createAuthorizeUrl('user-a'))
-    const state = url.searchParams.get('state') ?? ''
+    const request = await instagramService.createAuthorizeUrl('user-a')
+    const state = new URL(request.url).searchParams.get('state') ?? ''
     expect(state).toHaveLength(36)
+    expect(request.state).toBe(state)
 
     const first = await instagramService.resolveCallbackState(state)
     expect(first?.user_id).toBe('user-a')
@@ -276,6 +277,28 @@ describe('instagramService login flow', () => {
       expect(connection.username).toBe('demo_shop')
     } finally {
       api.restore()
+    }
+  })
+
+  test('a network failure is reported without the request URL, secret or token', async () => {
+    const failure = Object.assign(new Error('Unable to connect. Is the computer able to access the url?'), {
+      code: 'ConnectionRefused',
+      path: 'https://graph.instagram.com/access_token?client_secret=instagram-test-secret&access_token=short-lived-token',
+    })
+    const spy = spyOn(globalThis, 'fetch').mockImplementation((async (): Promise<Response> => {
+      throw failure
+    }) as unknown as typeof fetch)
+    try {
+      const error: unknown = await instagramService
+        .exchangeForLongLivedToken('short-lived-token')
+        .catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(Error)
+      const serialized = JSON.stringify(error, Object.getOwnPropertyNames(error))
+      expect(serialized).toContain('Could not reach Instagram')
+      expect(serialized).not.toContain('instagram-test-secret')
+      expect(serialized).not.toContain('short-lived-token')
+    } finally {
+      spy.mockRestore()
     }
   })
 

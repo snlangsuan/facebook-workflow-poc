@@ -13,6 +13,7 @@ import {
 } from '#/features/instagram/v1/instagram.schema'
 
 import type {
+  IInstagramAuthorizeRequest,
   IInstagramHttpResult,
   IInstagramSignatureResult,
   IInstagramSigningSecret,
@@ -38,9 +39,30 @@ const WEBHOOK_FIELDS = 'comments,messages'
 const OAUTH_STATE_TTL_MINUTES = 10
 const CODE_FRAGMENT_SUFFIX = '#_'
 
+function errorCode(error: unknown): string | undefined {
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    return String(error.code)
+  }
+  return undefined
+}
+
 async function requestJson(url: string, init?: RequestInit): Promise<IInstagramHttpResult> {
-  const res = await fetch(url, init)
-  const text = await res.text()
+  let res: Response
+  let text: string
+  try {
+    res = await fetch(url, init)
+    text = await res.text()
+  } catch (error) {
+    logger.error(
+      {
+        host: new URL(url).host,
+        errorName: error instanceof Error ? error.name : 'unknown',
+        errorCode: errorCode(error),
+      },
+      '❌ [INSTAGRAM] could not reach the Instagram API',
+    )
+    throw new ApplicationException('Could not reach Instagram. Please try again.')
+  }
   let body: unknown = null
   if (text) {
     try {
@@ -166,10 +188,10 @@ export const instagramService = {
     return `${AUTHORIZE_URL}?${params.toString()}`
   },
 
-  async createAuthorizeUrl(userId: string): Promise<string> {
+  async createAuthorizeUrl(userId: string): Promise<IInstagramAuthorizeRequest> {
     const state = crypto.randomUUID()
     await instagramRepository.saveOAuthState(state, { user_id: userId, created_at: formatToIso() })
-    return instagramService.buildAuthorizeUrl(state)
+    return { url: instagramService.buildAuthorizeUrl(state), state }
   },
 
   async resolveCallbackState(state: string): Promise<TInstagramOAuthState | null> {

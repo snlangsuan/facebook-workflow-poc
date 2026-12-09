@@ -1,3 +1,5 @@
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
+
 import ApplicationException from '#/common/exceptions/application.exception'
 import { logger } from '#/common/libs/logger.lib'
 import { successResponseSchema } from '#/common/schemas/share.schema'
@@ -19,6 +21,9 @@ import type { Context, Env, Input } from 'hono'
 
 const INSTAGRAM_OBJECT = 'instagram'
 const DASHBOARD_PATH = '/demo/'
+const STATE_COOKIE = 'instagram_oauth_state'
+const COOKIE_PATH = '/demo'
+const STATE_COOKIE_MAX_AGE_SECONDS = 600
 
 function currentUserId(c: { get: (key: string) => unknown }): string {
   const userId = c.get('user_id')
@@ -114,7 +119,14 @@ export const instagramController = {
         503,
       )
     }
-    const url = await instagramService.createAuthorizeUrl(currentUserId(c))
+    const { url, state } = await instagramService.createAuthorizeUrl(currentUserId(c))
+    setCookie(c, STATE_COOKIE, state, {
+      httpOnly: true,
+      sameSite: 'Lax',
+      path: COOKIE_PATH,
+      maxAge: STATE_COOKIE_MAX_AGE_SECONDS,
+      secure: instagramService.redirectUri().startsWith('https://'),
+    })
     return c.json(instagramAuthorizeResponseSchema.parse({ url }))
   },
 
@@ -122,7 +134,21 @@ export const instagramController = {
     c: Context<E, P, I>,
   ) => {
     const query = c.req.valid('query')
-    const state = query.state ? await instagramService.resolveCallbackState(query.state) : null
+    const browserState = getCookie(c, STATE_COOKIE)
+    deleteCookie(c, STATE_COOKIE, { path: COOKIE_PATH })
+
+    if (!query.state || !browserState || browserState !== query.state) {
+      logger.warn(
+        { hasState: Boolean(query.state), hasBrowserState: Boolean(browserState) },
+        '❌ [INSTAGRAM] callback state does not match this browser',
+      )
+      return redirectToDashboard(c, {
+        instagram: 'error',
+        reason: 'This Instagram login was not started from this browser. Please click Connect again.',
+      })
+    }
+
+    const state = await instagramService.resolveCallbackState(query.state)
 
     if (query.error) {
       logger.warn({ error: query.error, reason: query.error_reason }, '⚠️ [INSTAGRAM] login cancelled or refused')
