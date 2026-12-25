@@ -265,6 +265,125 @@ describe('POST /instagram/connections/:igUserId/comments/:commentId/replies', ()
   })
 })
 
+describe('commenting on a post and moderating comments', () => {
+  const COMMENT_URL = `${BASE}/connections/${IG_ID}/comments/${COMMENT_ID}`
+  const NEW_COMMENT_URL = `${BASE}/connections/${IG_ID}/media/${MEDIA_ID}/comments`
+  const VISIBILITY_URL = `${COMMENT_URL}/visibility`
+
+  function jsonRequest(token: string, body: unknown): RequestInit {
+    return {
+      method: 'POST',
+      headers: { ...auth(token), 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }
+  }
+
+  test('posts a new comment on the post and remembers it as the account', async () => {
+    const api = stubInstagramApi()
+    try {
+      const res = await app.request(NEW_COMMENT_URL, jsonRequest('token-user-a', { message: '  Open until 8pm  ' }))
+      expect(res.status).toBe(201)
+      expect(await res.json()).toEqual({ id: '17900000000000098' })
+      expect(api.calls).toHaveLength(1)
+      const url = new URL(api.calls[0]?.url ?? '')
+      expect(api.calls[0]?.method).toBe('POST')
+      expect(url.origin + url.pathname).toBe(`https://graph.instagram.com/v25.0/${MEDIA_ID}/comments`)
+      expect(url.searchParams.get('message')).toBe('Open until 8pm')
+      expect(url.searchParams.get('access_token')).toBe('token-of-user-a')
+      const stored = await fakeRtdb.ref(`instagram_comment_authors/${IG_ID}/17900000000000098`).once('value')
+      expect(stored.val()).toMatchObject({ from_id: IG_ID, username: 'demo_shop' })
+    } finally {
+      api.restore()
+    }
+  })
+
+  test.each([true, false])('sends hide=%p to Instagram', async (hidden) => {
+    const api = stubInstagramApi()
+    try {
+      const res = await app.request(VISIBILITY_URL, jsonRequest('token-user-a', { hidden }))
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ success: true })
+      const url = new URL(api.calls[0]?.url ?? '')
+      expect(api.calls[0]?.method).toBe('POST')
+      expect(url.pathname).toBe(`/v25.0/${COMMENT_ID}`)
+      expect(url.searchParams.get('hide')).toBe(String(hidden))
+    } finally {
+      api.restore()
+    }
+  })
+
+  test('deletes the comment on Instagram and forgets its author', async () => {
+    const path = `instagram_comment_authors/${IG_ID}/${COMMENT_ID}`
+    await fakeRtdb.ref(path).set({ comment_id: COMMENT_ID, ig_user_id: IG_ID, username: 'fan_one', created_at: 'x' })
+    const api = stubInstagramApi()
+    try {
+      const res = await app.request(COMMENT_URL, { method: 'DELETE', headers: auth('token-user-a') })
+      expect(res.status).toBe(200)
+      expect(api.calls).toHaveLength(1)
+      expect(api.calls[0]?.method).toBe('DELETE')
+      expect(new URL(api.calls[0]?.url ?? '').pathname).toBe(`/v25.0/${COMMENT_ID}`)
+      expect((await fakeRtdb.ref(path).once('value')).val()).toBeNull()
+    } finally {
+      api.restore()
+    }
+  })
+
+  test('rejects invalid payloads without calling Instagram', async () => {
+    const api = stubInstagramApi()
+    try {
+      expect((await app.request(NEW_COMMENT_URL, jsonRequest('token-user-a', { message: '  ' }))).status).toBe(400)
+      expect((await app.request(VISIBILITY_URL, jsonRequest('token-user-a', { hidden: 'yes' }))).status).toBe(400)
+      expect((await app.request(VISIBILITY_URL, jsonRequest('token-user-a', {}))).status).toBe(400)
+      expect(api.calls).toHaveLength(0)
+    } finally {
+      api.restore()
+    }
+  })
+
+  test("requires sign-in and refuses another user's account", async () => {
+    const api = stubInstagramApi()
+    try {
+      expect((await app.request(COMMENT_URL, { method: 'DELETE' })).status).toBe(401)
+      const responses = await Promise.all([
+        app.request(COMMENT_URL, { method: 'DELETE', headers: auth('token-user-b') }),
+        app.request(VISIBILITY_URL, jsonRequest('token-user-b', { hidden: true })),
+        app.request(NEW_COMMENT_URL, jsonRequest('token-user-b', { message: 'hello' })),
+      ])
+      expect(responses.map((res) => res.status)).toEqual([404, 404, 404])
+      expect(api.calls).toHaveLength(0)
+    } finally {
+      api.restore()
+    }
+  })
+
+  test('reports a refusal and keeps the remembered author', async () => {
+    const path = `instagram_comment_authors/${IG_ID}/${COMMENT_ID}`
+    await fakeRtdb.ref(path).set({ comment_id: COMMENT_ID, ig_user_id: IG_ID, username: 'fan_one', created_at: 'x' })
+    const refusal = { status: 400, body: { error: { message: 'Unsupported request', code: 100 } } }
+    const api = stubInstagramApi({ createComment: refusal, moderateComment: refusal })
+    try {
+      const removed = await app.request(COMMENT_URL, { method: 'DELETE', headers: auth('token-user-a') })
+      expect(removed.status).toBe(400)
+      expect(((await removed.json()) as { error: string }).error).toContain('Unsupported request')
+      expect((await app.request(VISIBILITY_URL, jsonRequest('token-user-a', { hidden: true }))).status).toBe(400)
+      expect((await app.request(NEW_COMMENT_URL, jsonRequest('token-user-a', { message: 'hi' }))).status).toBe(400)
+      expect((await fakeRtdb.ref(path).once('value')).val()).toMatchObject({ username: 'fan_one' })
+    } finally {
+      api.restore()
+    }
+  })
+
+  test('does not treat a 200 without success as done', async () => {
+    const api = stubInstagramApi({ moderateComment: { status: 200, body: { success: false } } })
+    try {
+      const res = await app.request(COMMENT_URL, { method: 'DELETE', headers: auth('token-user-a') })
+      expect(res.status).toBe(400)
+    } finally {
+      api.restore()
+    }
+  })
+})
+
 describe('comment webhooks reach the dashboard live', () => {
   function signedWebhook(payload: unknown): RequestInit {
     const body = JSON.stringify(payload)
