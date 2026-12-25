@@ -22,6 +22,7 @@ import type { JsonInputSchema, ParamInputSchema, QueryInputSchema } from '#/comm
 import type {
   TInstagramCallbackQuery,
   TInstagramCommentParamPayload,
+  TInstagramCommentVisibilityPayload,
   TInstagramConnectionParamPayload,
   TInstagramConversationParamPayload,
   TInstagramMediaListQuery,
@@ -286,6 +287,59 @@ export const instagramController = {
       return errorResponse(c, error)
     }
   },
+
+  createComment: async <
+    E extends Env,
+    P extends string,
+    I extends Input & ParamInputSchema<TInstagramMediaParamPayload> & JsonInputSchema<TInstagramReplyPayload>,
+  >(
+    c: Context<E, P, I>,
+  ) => {
+    const { igUserId, mediaId } = c.req.valid('param')
+    const { message } = c.req.valid('json')
+    try {
+      const comment = await instagramService.createComment(currentUserId(c), igUserId, mediaId, message)
+      return c.json(instagramCreatedReplyResponseSchema.parse(comment), 201)
+    } catch (error) {
+      return errorResponse(c, error)
+    }
+  },
+
+  setCommentVisibility: async <
+    E extends Env,
+    P extends string,
+    I extends Input &
+      ParamInputSchema<TInstagramCommentParamPayload> &
+      JsonInputSchema<TInstagramCommentVisibilityPayload>,
+  >(
+    c: Context<E, P, I>,
+  ) => {
+    const { igUserId, commentId } = c.req.valid('param')
+    const { hidden } = c.req.valid('json')
+    try {
+      await instagramService.setCommentHidden(currentUserId(c), igUserId, commentId, hidden)
+      return c.json(successResponseSchema.parse({ success: true }))
+    } catch (error) {
+      return errorResponse(c, error)
+    }
+  },
+
+  deleteComment: async <
+    E extends Env,
+    P extends string,
+    I extends Input & ParamInputSchema<TInstagramCommentParamPayload>,
+  >(
+    c: Context<E, P, I>,
+  ) => {
+    const { igUserId, commentId } = c.req.valid('param')
+    try {
+      await instagramService.deleteComment(currentUserId(c), igUserId, commentId)
+      return c.json(successResponseSchema.parse({ success: true }))
+    } catch (error) {
+      return errorResponse(c, error)
+    }
+  },
+
   listConversations: async <
     E extends Env,
     P extends string,

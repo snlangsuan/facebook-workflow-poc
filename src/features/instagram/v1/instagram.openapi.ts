@@ -132,6 +132,63 @@ export const replyToInstagramCommentSpec = describeRoute({
   },
 })
 
+export const createInstagramCommentSpec = describeRoute({
+  tags: ['Instagram'],
+  summary: 'Comment on a post as the connected account',
+  responses: {
+    201: {
+      description: 'Comment posted; returns the new comment id',
+    },
+    400: {
+      description: 'Empty message, or Instagram refused the comment',
+    },
+    401: {
+      description: 'Not signed in, or the Instagram login expired',
+    },
+    404: {
+      description: 'Account not connected for this user',
+    },
+  },
+})
+
+export const setInstagramCommentVisibilitySpec = describeRoute({
+  tags: ['Instagram'],
+  summary: "Hide or unhide a comment on the connected account's post",
+  responses: {
+    200: {
+      description: 'Visibility changed',
+    },
+    400: {
+      description: 'Invalid payload, or Instagram refused the change',
+    },
+    401: {
+      description: 'Not signed in, or the Instagram login expired',
+    },
+    404: {
+      description: 'Account not connected for this user',
+    },
+  },
+})
+
+export const deleteInstagramCommentSpec = describeRoute({
+  tags: ['Instagram'],
+  summary: "Delete a comment on the connected account's post",
+  responses: {
+    200: {
+      description: 'Comment deleted from Instagram',
+    },
+    400: {
+      description: 'Instagram refused to delete the comment',
+    },
+    401: {
+      description: 'Not signed in, or the Instagram login expired',
+    },
+    404: {
+      description: 'Account not connected for this user',
+    },
+  },
+})
+
 export const listInstagramConversationsSpec = describeRoute({
   tags: ['Instagram'],
   summary: 'List direct-message conversations received since the account was connected',

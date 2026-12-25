@@ -14,6 +14,7 @@ import {
   instagramApiMediaListSchema,
   instagramApiMediaSchema,
   instagramApiSentMessageSchema,
+  instagramApiSuccessSchema,
   instagramApiUserProfileSchema,
   instagramCommentWebhookValueSchema,
   instagramMessagingEventSchema,
@@ -678,15 +679,63 @@ export const instagramService = {
     if (!result.ok || !parsed.success) {
       return rejectApiCall('post the reply', result)
     }
+    await instagramService.rememberOwnComment(connection, parsed.data.id)
+    logger.info({ igUserId, commentId, replyId: parsed.data.id }, '💬 [INSTAGRAM] replied to a comment')
+    return { id: parsed.data.id }
+  },
+
+  async createComment(
+    userId: string,
+    igUserId: string,
+    mediaId: string,
+    message: string,
+  ): Promise<TInstagramCreatedReplyResponse> {
+    const connection = await instagramService.getAuthorizedConnection(userId, igUserId)
+    const result = await requestJson(
+      graphUrl(`${mediaId}/comments`, { message, access_token: connection.access_token }),
+      { method: 'POST' },
+    )
+    const parsed = instagramApiCreatedSchema.safeParse(result.body)
+    if (!result.ok || !parsed.success) {
+      return rejectApiCall('post the comment', result)
+    }
+    await instagramService.rememberOwnComment(connection, parsed.data.id)
+    logger.info({ igUserId, mediaId, commentId: parsed.data.id }, '💬 [INSTAGRAM] commented on a post')
+    return { id: parsed.data.id }
+  },
+
+  async setCommentHidden(userId: string, igUserId: string, commentId: string, hidden: boolean): Promise<void> {
+    const connection = await instagramService.getAuthorizedConnection(userId, igUserId)
+    const result = await requestJson(
+      graphUrl(commentId, { hide: String(hidden), access_token: connection.access_token }),
+      { method: 'POST' },
+    )
+    if (!result.ok || !instagramApiSuccessSchema.safeParse(result.body).success) {
+      return rejectApiCall(hidden ? 'hide the comment' : 'unhide the comment', result)
+    }
+    logger.info({ igUserId, commentId, hidden }, '🙈 [INSTAGRAM] changed comment visibility')
+  },
+
+  async deleteComment(userId: string, igUserId: string, commentId: string): Promise<void> {
+    const connection = await instagramService.getAuthorizedConnection(userId, igUserId)
+    const result = await requestJson(graphUrl(commentId, { access_token: connection.access_token }), {
+      method: 'DELETE',
+    })
+    if (!result.ok || !instagramApiSuccessSchema.safeParse(result.body).success) {
+      return rejectApiCall('delete the comment', result)
+    }
+    await instagramRepository.deleteCommentAuthor(igUserId, commentId)
+    logger.info({ igUserId, commentId }, '🗑️ [INSTAGRAM] deleted a comment')
+  },
+
+  async rememberOwnComment(connection: TInstagramConnectionRecord, commentId: string): Promise<void> {
     await instagramRepository.saveCommentAuthor({
-      comment_id: parsed.data.id,
-      ig_user_id: igUserId,
-      from_id: igUserId,
+      comment_id: commentId,
+      ig_user_id: connection.ig_user_id,
+      from_id: connection.ig_user_id,
       username: connection.username,
       created_at: formatToIso(),
     })
-    logger.info({ igUserId, commentId, replyId: parsed.data.id }, '💬 [INSTAGRAM] replied to a comment')
-    return { id: parsed.data.id }
   },
 
   extractCommentEvents(payload: TInstagramWebhookPayload): IInstagramCommentEvent[] {
