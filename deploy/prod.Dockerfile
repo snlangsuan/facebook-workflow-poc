@@ -42,7 +42,7 @@ EXPOSE 8000
 
 # Basic health check against the API health route.
 HEALTHCHECK --interval=30s --timeout=4s --start-period=10s --retries=3 \
-  CMD wget -qO- http://127.0.0.1:8000/api/v1/health || exit 1
+  CMD wget -qO- http://127.0.0.1:8000/demo/api/v1/health || exit 1
 
 # Run directly from source (same as the `start` script).
 CMD ["bun", "run", "src/server.ts"]

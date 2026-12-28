@@ -171,7 +171,7 @@ jobs:
               --restart always \
               --add-host=host.docker.internal:host-gateway \
               -p "${PORT}:${PORT}" \
-              --health-cmd="wget -qO- http://localhost:${PORT}/api/v1/health || exit 1" \
+              --health-cmd="wget -qO- http://127.0.0.1:${PORT}/demo/api/v1/health || exit 1" \
               --health-interval=30s \
               --health-timeout=10s \
               --health-retries=3 \
