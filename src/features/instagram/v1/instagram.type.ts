@@ -10,6 +10,7 @@ import {
   instagramCommentAuthorRecordSchema,
   instagramCommentParamPayloadSchema,
   instagramCommentResponseSchema,
+  instagramCommentVisibilityPayloadSchema,
   instagramConnectionItemResponseSchema,
   instagramConnectionParamPayloadSchema,
   instagramConnectionRecordSchema,
@@ -56,6 +57,7 @@ export type TInstagramMediaParamPayload = z.infer<typeof instagramMediaParamPayl
 export type TInstagramCommentParamPayload = z.infer<typeof instagramCommentParamPayloadSchema>
 export type TInstagramMediaListQuery = z.infer<typeof instagramMediaListQuerySchema>
 export type TInstagramReplyPayload = z.infer<typeof instagramReplyPayloadSchema>
+export type TInstagramCommentVisibilityPayload = z.infer<typeof instagramCommentVisibilityPayloadSchema>
 export type TInstagramApiMedia = z.infer<typeof instagramApiMediaSchema>
 export type TInstagramApiReply = z.infer<typeof instagramApiReplySchema>
 export type TInstagramApiComment = z.infer<typeof instagramApiCommentSchema>

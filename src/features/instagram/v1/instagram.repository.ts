@@ -146,6 +146,10 @@ export const instagramRepository = {
     await rtdb.ref(`${COMMENT_AUTHOR_ROOT}/${record.ig_user_id}/${record.comment_id}`).set(record)
   },
 
+  async deleteCommentAuthor(igUserId: string, commentId: string): Promise<void> {
+    await rtdb.ref(`${COMMENT_AUTHOR_ROOT}/${igUserId}/${commentId}`).remove()
+  },
+
   async deleteAccountData(igUserId: string): Promise<void> {
     await rtdb.ref(`${CONVERSATION_ROOT}/${igUserId}`).remove()
     await rtdb.ref(`${MESSAGE_ROOT}/${igUserId}`).remove()

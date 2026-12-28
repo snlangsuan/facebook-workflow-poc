@@ -15,6 +15,8 @@ export interface IInstagramApiOverrides {
   media?: { status: number; body: unknown }
   comments?: { status: number; body: unknown }
   reply?: { status: number; body: unknown }
+  createComment?: { status: number; body: unknown }
+  moderateComment?: { status: number; body: unknown }
   userProfile?: { status: number; body: unknown }
   sendMessage?: { status: number; body: unknown }
 }
@@ -114,6 +116,8 @@ export const DEFAULT_RESPONSES = {
     },
   },
   reply: { status: 200, body: { id: '17900000000000099' } },
+  createComment: { status: 200, body: { id: '17900000000000098' } },
+  moderateComment: { status: 200, body: { success: true } },
   userProfile: {
     status: 200,
     body: { name: 'Customer One', username: 'customer_one', profile_pic: 'https://cdn.example.test/u1.jpg' },
@@ -139,7 +143,8 @@ export function stubInstagramApi(overrides: IInstagramApiOverrides = {}): {
     init?: RequestInit,
   ): Promise<Response> => {
     const url = String(input)
-    calls.push({ url, method: init?.method ?? 'GET', body: typeof init?.body === 'string' ? init.body : '' })
+    const method = init?.method ?? 'GET'
+    calls.push({ url, method, body: typeof init?.body === 'string' ? init.body : '' })
     if (url.startsWith('https://api.instagram.com/oauth/access_token')) {
       return jsonResponse(responses.shortLived)
     }
@@ -164,13 +169,13 @@ export function stubInstagramApi(overrides: IInstagramApiOverrides = {}): {
       return jsonResponse(responses.mediaList)
     }
     if (/\/comments$/.test(path)) {
-      return jsonResponse(responses.comments)
+      return jsonResponse(method === 'POST' ? responses.createComment : responses.comments)
     }
     if (/\/replies$/.test(path)) {
       return jsonResponse(responses.reply)
     }
     if (/^\/v[\d.]+\/\d+$/.test(path)) {
-      return jsonResponse(responses.media)
+      return jsonResponse(method === 'GET' ? responses.media : responses.moderateComment)
     }
     return jsonResponse({ status: 404, body: { error: { message: `unexpected test URL ${url}` } } })
   }) as typeof fetch)

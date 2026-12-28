@@ -146,6 +146,10 @@ export const instagramReplyPayloadSchema = z.object({
   message: z.string().trim().min(1).max(2200),
 })
 
+export const instagramCommentVisibilityPayloadSchema = z.object({
+  hidden: z.boolean(),
+})
+
 const instagramPagingSchema = z
   .object({
     cursors: z.object({ after: z.string().optional() }).optional(),
@@ -197,6 +201,10 @@ export const instagramApiCommentListSchema = z.object({
 
 export const instagramApiCreatedSchema = z.object({
   id: z.string(),
+})
+
+export const instagramApiSuccessSchema = z.object({
+  success: z.literal(true),
 })
 
 export const instagramCommentWebhookValueSchema = z.object({

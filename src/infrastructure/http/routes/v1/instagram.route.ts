@@ -4,6 +4,8 @@ import { authMiddleware } from '#/core/middlewares/auth.middleware'
 import { zValidator } from '#/core/middlewares/validator.middleware'
 import { instagramController } from '#/features/instagram/v1/instagram.controller'
 import {
+  createInstagramCommentSpec,
+  deleteInstagramCommentSpec,
   deleteInstagramConnectionSpec,
   getInstagramConversationSpec,
   getInstagramMediaSpec,
@@ -15,11 +17,13 @@ import {
   receiveInstagramWebhookSpec,
   replyToInstagramCommentSpec,
   sendInstagramMessageSpec,
+  setInstagramCommentVisibilitySpec,
   verifyInstagramWebhookSpec,
 } from '#/features/instagram/v1/instagram.openapi'
 import {
   instagramCallbackQuerySchema,
   instagramCommentParamPayloadSchema,
+  instagramCommentVisibilityPayloadSchema,
   instagramConnectionParamPayloadSchema,
   instagramConversationParamPayloadSchema,
   instagramMediaListQuerySchema,
@@ -83,6 +87,32 @@ instagramRouter.post(
   zValidator('param', instagramCommentParamPayloadSchema),
   zValidator('json', instagramReplyPayloadSchema),
   instagramController.replyToComment,
+)
+
+instagramRouter.post(
+  '/connections/:igUserId/media/:mediaId/comments',
+  createInstagramCommentSpec,
+  authMiddleware(),
+  zValidator('param', instagramMediaParamPayloadSchema),
+  zValidator('json', instagramReplyPayloadSchema),
+  instagramController.createComment,
+)
+
+instagramRouter.post(
+  '/connections/:igUserId/comments/:commentId/visibility',
+  setInstagramCommentVisibilitySpec,
+  authMiddleware(),
+  zValidator('param', instagramCommentParamPayloadSchema),
+  zValidator('json', instagramCommentVisibilityPayloadSchema),
+  instagramController.setCommentVisibility,
+)
+
+instagramRouter.delete(
+  '/connections/:igUserId/comments/:commentId',
+  deleteInstagramCommentSpec,
+  authMiddleware(),
+  zValidator('param', instagramCommentParamPayloadSchema),
+  instagramController.deleteComment,
 )
 
 instagramRouter.get(

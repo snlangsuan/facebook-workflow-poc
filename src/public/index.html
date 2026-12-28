@@ -395,7 +395,7 @@
 
     function handleSessionExpired() {
       if (eventSource) { eventSource.close(); eventSource = null; }
-      showAlertDialog('Session Expired', 'เซสชันหมดอายุ กรุณาเข้าสู่ระบบอีกครั้ง');
+      showAlertDialog('Session Expired', 'Your session has expired. Please sign in again.');
       localStorage.clear();
       setTimeout(() => location.reload(), 1500);
     }
@@ -523,7 +523,7 @@
     function handleFacebookLogin() {
       ensureFacebookSDK();
       if (typeof FB === 'undefined') {
-        showAlertDialog('Loading Facebook…', 'Facebook SDK กำลังโหลด กรุณากดอีกครั้งในอีกสักครู่');
+        showAlertDialog('Loading Facebook…', 'The Facebook SDK is still loading. Please try again in a moment.');
         return;
       }
 
@@ -999,6 +999,7 @@
         : '';
       const likes = c.likeCount > 0 ? `<span class="text-[10px] text-slate-500">♥ ${c.likeCount}</span>` : '';
       const canReply = !isReply && !c.hidden;
+      const canHide = !c.isOwn;
       const id = escapeHtml(c.id);
       const wrapClass = isReply
         ? 'ml-8 bg-pink-500/[0.04] border border-pink-500/15 rounded-xl p-3'
@@ -1019,12 +1020,14 @@
               </div>
               <p class="text-xs text-slate-300 leading-relaxed mt-1 whitespace-pre-line break-words select-text">${escapeHtml(c.text)}</p>
               <div class="flex items-center gap-3 mt-1.5">
-                ${canReply ? `<button onclick="toggleInstagramReplyBox('${id}')" class="text-[10px] text-pink-300 hover:text-pink-200 font-semibold">Reply</button>` : ''}
+                ${canReply ? `<button onclick="toggleInstagramReplyBox('${id}')" class="text-[10px] text-pink-300 hover:text-pink-200 font-semibold" title="Write a public reply to this comment">Reply</button>` : ''}
+                ${canHide ? `<button onclick="setInstagramCommentHidden('${id}', ${!c.hidden}, this)" title="${c.hidden ? 'Make this comment visible to the public again' : 'Hide this comment from the public on Instagram'}" class="text-[10px] text-amber-300 hover:text-amber-200 font-semibold">${c.hidden ? 'Unhide' : 'Hide'}</button>` : ''}
+                <button onclick="deleteInstagramComment('${id}', this)" title="Permanently delete this comment from Instagram" class="text-[10px] text-red-400 hover:text-red-300 font-semibold">Delete</button>
                 ${likes}
               </div>
               ${canReply ? `
               <div id="ig-reply-box-${id}" class="hidden mt-2 flex gap-2">
-                <input id="ig-reply-input-${id}" maxlength="2200" class="flex-1 h-8 bg-black/25 border border-slate-800/80 rounded-lg px-3 text-xs text-slate-200 focus:outline-none focus:border-pink-500/50 transition-colors" placeholder="Reply to ${escapeHtml(authorLabel)}…" onkeydown="if(event.key==='Enter')submitInstagramReply('${id}')">
+                <input id="ig-reply-input-${id}" data-ig-draft maxlength="2200" class="flex-1 h-8 bg-black/25 border border-slate-800/80 rounded-lg px-3 text-xs text-slate-200 focus:outline-none focus:border-pink-500/50 transition-colors" placeholder="Reply to ${escapeHtml(authorLabel)}…" onkeydown="if(event.key==='Enter')submitInstagramReply('${id}')">
                 <button onclick="submitInstagramReply('${id}')" class="h-8 px-3 bg-pink-600 hover:bg-pink-500 rounded-lg text-xs font-medium text-white transition-colors flex-shrink-0">Send</button>
               </div>` : ''}
             </div>
@@ -1035,6 +1038,7 @@
     function renderInstagramMediaDetail(detail, keepScroll) {
       const prevScroll = document.getElementById('igScrollArea');
       const scrollTop = keepScroll && prevScroll ? prevScroll.scrollTop : 0;
+      const drafts = keepScroll ? collectInstagramDrafts() : [];
       document.getElementById('emptyWorkspaceState').style.display = 'none';
       const old = document.getElementById('openDetailContainer');
       if (old) old.remove();
@@ -1094,13 +1098,18 @@
           <div class="p-6 flex flex-col gap-3">
             <div class="flex flex-col gap-1.5">
               <h3 class="text-xs font-semibold text-slate-400 tracking-wider uppercase">Comments</h3>
-              <p class="text-[11px] text-slate-500 leading-relaxed">Comments on this post, read from Instagram with <span class="text-slate-400 font-medium">instagram_business_manage_comments</span>. Replies are posted publicly as @${escapeHtml(acct.username)}.</p>
+              <p class="text-[11px] text-slate-500 leading-relaxed">Comments on this post, read from Instagram with <span class="text-slate-400 font-medium">instagram_business_manage_comments</span>. You can comment and reply as @${escapeHtml(acct.username)}, hide or unhide comments, and delete them. Every action also changes the post on Instagram.</p>
+            </div>
+            <div class="flex gap-2">
+              <input id="ig-new-comment-${escapeHtml(media.id)}" data-ig-draft maxlength="2200" aria-label="New comment" class="flex-1 h-9 bg-black/25 border border-slate-800/80 rounded-lg px-3 text-xs text-slate-200 focus:outline-none focus:border-pink-500/50 transition-colors" placeholder="Add a comment as @${escapeHtml(acct.username)}…" onkeydown="if(event.key==='Enter')submitInstagramComment('${escapeHtml(media.id)}')">
+              <button id="ig-new-comment-btn" onclick="submitInstagramComment('${escapeHtml(media.id)}')" title="Publish this comment on the Instagram post" class="h-9 px-3 bg-pink-600 hover:bg-pink-500 rounded-lg text-xs font-medium text-white transition-colors flex-shrink-0">Post comment</button>
             </div>
             ${commentsHtml}
             ${moreNote}
           </div>
         </div>`;
       document.getElementById('workspaceDetail').appendChild(container);
+      restoreInstagramDrafts(drafts);
       if (scrollTop) {
         document.getElementById('igScrollArea').scrollTop = scrollTop;
       }
@@ -1146,7 +1155,86 @@
     }
 
     function hasUnsentInstagramReply() {
-      return Array.from(document.querySelectorAll('[id^="ig-reply-input-"]')).some((el) => el.value.trim() !== '');
+      return collectInstagramDrafts().length > 0;
+    }
+
+    function collectInstagramDrafts() {
+      return Array.from(document.querySelectorAll('[data-ig-draft]'))
+        .filter((el) => el.value.trim() !== '')
+        .map((el) => ({ id: el.id, value: el.value }));
+    }
+
+    function restoreInstagramDrafts(drafts) {
+      drafts.forEach((draft) => {
+        const input = document.getElementById(draft.id);
+        if (!input) return;
+        input.value = draft.value;
+        const box = input.closest('[id^="ig-reply-box-"]');
+        if (box) box.classList.remove('hidden');
+      });
+    }
+
+    async function runInstagramCommentAction(btn, options) {
+      if (!activeInstagram || !selectedInstagramMediaId || (btn && btn.disabled)) return;
+      const igUserId = activeInstagram.igUserId;
+      const mediaId = selectedInstagramMediaId;
+      await runWithLoading(btn, async () => {
+        try {
+          const res = await apiFetch(`/api/v1/instagram/connections/${encodeURIComponent(igUserId)}${options.path}`, options.init);
+          if (!res.ok) throw new Error(await readInstagramError(res, options.fallback));
+          if (options.onSuccess) options.onSuccess();
+          if (isInstagramViewOf(igUserId) && selectedInstagramMediaId === mediaId) {
+            await openInstagramMedia(mediaId, true);
+          }
+        } catch (error) {
+          showAlertDialog(options.failTitle, error.message);
+        }
+      });
+    }
+
+    async function submitInstagramComment(mediaId) {
+      const input = document.getElementById(`ig-new-comment-${mediaId}`);
+      if (!input) return;
+      const message = input.value.trim();
+      if (!message) return;
+      await runInstagramCommentAction(document.getElementById('ig-new-comment-btn'), {
+        path: `/media/${encodeURIComponent(mediaId)}/comments`,
+        init: {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message }),
+        },
+        fallback: 'Could not post the comment.',
+        failTitle: 'Comment Failed',
+        onSuccess: () => {
+          const current = document.getElementById(`ig-new-comment-${mediaId}`);
+          if (current && current.value.trim() === message) current.value = '';
+        },
+      });
+    }
+
+    async function setInstagramCommentHidden(commentId, hidden, btn) {
+      await runInstagramCommentAction(btn, {
+        path: `/comments/${encodeURIComponent(commentId)}/visibility`,
+        init: {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ hidden }),
+        },
+        fallback: hidden ? 'Could not hide the comment.' : 'Could not unhide the comment.',
+        failTitle: hidden ? 'Hide Failed' : 'Unhide Failed',
+      });
+    }
+
+    async function deleteInstagramComment(commentId, btn) {
+      const ok = await showConfirmDialog('Delete Comment', 'Delete this comment from Instagram?\nThis cannot be undone.', 'Delete');
+      if (!ok) return;
+      await runInstagramCommentAction(btn, {
+        path: `/comments/${encodeURIComponent(commentId)}`,
+        init: { method: 'DELETE' },
+        fallback: 'Could not delete the comment.',
+        failTitle: 'Delete Failed',
+      });
     }
 
     function handleInstagramCommentEvent(data) {
@@ -1382,11 +1470,14 @@
           <p id="igComposerNote" class="hidden text-[11px] text-amber-300">Instagram only allows replies within 24 hours of this person's last message. Ask them to message again to reopen the window.</p>
           <div class="flex gap-3 items-center">
             <input type="text" id="igComposerInput" class="flex-1 h-11 bg-black/25 border border-slate-800/80 rounded-xl px-4 text-sm focus:outline-none focus:border-pink-500/50 transition-all disabled:opacity-50" placeholder="Message ${escapeHtml(conversationLabel(conv))}…" oninput="updateInstagramComposerCount()" onkeydown="if(event.key==='Enter')sendInstagramMessage()">
-            <button id="igSendBtn" class="w-11 h-11 bg-pink-600 hover:bg-pink-500 active:scale-95 rounded-xl flex items-center justify-center transition-all disabled:opacity-50 disabled:pointer-events-none" onclick="sendInstagramMessage()">
+            <button id="igSendBtn" title="Send this message to the person's Instagram inbox" aria-label="Send message" class="w-11 h-11 bg-pink-600 hover:bg-pink-500 active:scale-95 rounded-xl flex items-center justify-center transition-all disabled:opacity-50 disabled:pointer-events-none" onclick="sendInstagramMessage()">
               <svg class="w-5 h-5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
             </button>
           </div>
-          <span id="igComposerCount" class="text-[10px] text-slate-500 self-end">0 / 1000 bytes</span>
+          <div class="flex justify-between items-start gap-3">
+            <p class="text-[11px] text-slate-500 leading-relaxed">Sent as a direct message from @${escapeHtml(activeInstagram.username)} with <span class="text-slate-400 font-medium">instagram_business_manage_messages</span>. It arrives in this person's Instagram inbox.</p>
+            <span id="igComposerCount" class="text-[10px] text-slate-500 flex-shrink-0">0 / 1000 bytes</span>
+          </div>
         </div>`;
       document.getElementById('workspaceDetail').appendChild(container);
       setInstagramComposerState(windowState.open);
